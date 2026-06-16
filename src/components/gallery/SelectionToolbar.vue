@@ -2,6 +2,11 @@
 import { ref } from 'vue'
 import { Download, Star, Tag, Trash2, X } from 'lucide-vue-next'
 import IconTooltip from '@/components/ui/IconTooltip.vue'
+import ColorLabelButton from './ColorLabelButton.vue'
+import { useExperiments } from '@/composables/useExperiments'
+import type { useGalleryFilters } from '@/composables/useGalleryFilters'
+
+const experiments = useExperiments()
 
 const props = withDefaults(
   defineProps<{
@@ -12,9 +17,17 @@ const props = withDefaults(
      *  grid's midpoint, so it aligns with the grid-centered TagPopover. Falls
      *  back to viewport-center (50%) when absent. */
     centerX?: number
+    /** Gallery state — enables the color-label button (its popover reads/writes
+     *  the selection's color). */
+    filters?: ReturnType<typeof useGalleryFilters>
   }>(),
   { condensed: false, favorited: false },
 )
+
+const CONDENSED_BTN =
+  'flex size-9 items-center justify-center rounded-lg transition-colors hover:bg-base-background/10 focus:outline-none'
+const FULL_BTN =
+  'flex h-10 items-center justify-center rounded-lg px-3 transition-colors hover:bg-base-background/10 focus:outline-none'
 defineEmits<{
   clear: []
   download: []
@@ -67,7 +80,7 @@ const noun = () => (props.count === 1 ? 'asset' : 'assets')
         <Download class="size-4" :stroke-width="1.5" />
       </button>
     </IconTooltip>
-    <IconTooltip :label="favorited ? 'Remove from favorites' : 'Add to favorites'">
+    <IconTooltip v-if="experiments.favorites" :label="favorited ? 'Remove from favorites' : 'Add to favorites'">
       <button
         type="button"
         class="flex size-9 items-center justify-center rounded-lg transition-colors hover:bg-base-background/10 focus:outline-none"
@@ -82,6 +95,7 @@ const noun = () => (props.count === 1 ? 'asset' : 'assets')
         />
       </button>
     </IconTooltip>
+    <ColorLabelButton v-if="filters" :filters="filters" :trigger-class="CONDENSED_BTN" />
     <div class="mx-0.5 h-6 w-px bg-base-background/20" aria-hidden="true" />
     <IconTooltip label="Delete">
       <button
@@ -147,7 +161,7 @@ const noun = () => (props.count === 1 ? 'asset' : 'assets')
         <Download class="size-4" :stroke-width="1.5" />
       </button>
 
-      <IconTooltip :label="favorited ? 'Remove from favorites' : 'Add to favorites'">
+      <IconTooltip v-if="experiments.favorites" :label="favorited ? 'Remove from favorites' : 'Add to favorites'">
         <button
           type="button"
           class="flex h-10 items-center justify-center rounded-lg px-3 transition-colors hover:bg-base-background/10 focus:outline-none"
@@ -162,6 +176,8 @@ const noun = () => (props.count === 1 ? 'asset' : 'assets')
           />
         </button>
       </IconTooltip>
+
+      <ColorLabelButton v-if="filters" :filters="filters" :trigger-class="FULL_BTN" />
 
       <IconTooltip label="Add tags">
         <button

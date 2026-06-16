@@ -5,6 +5,8 @@ withDefaults(
   defineProps<{
     label: string
     icon?: Component
+    /** Color-label swatch (CSS color) shown in place of a lucide icon. */
+    dot?: string
     count?: number | string
     selected?: boolean
     indent?: boolean
@@ -18,7 +20,7 @@ defineEmits<{ click: [event: MouseEvent] }>()
 <template>
   <button
     type="button"
-    class="flex h-10 w-full items-center gap-2 overflow-hidden rounded-lg py-3 text-left hover:bg-button-hovered"
+    class="relative flex h-10 w-full items-center gap-2 overflow-hidden rounded-lg py-3 text-left hover:bg-button-hovered"
     :class="[
       selected && 'bg-tertiary-background',
       indent ? 'pl-10 pr-4' : 'px-4',
@@ -26,9 +28,21 @@ defineEmits<{ click: [event: MouseEvent] }>()
     :aria-pressed="selected"
     @click="$emit('click', $event)"
   >
+    <!-- Indented dotted rows (labels) put the dot in the left gutter so the NAME
+         lines up with the indented tag names; non-indented rows keep it inline. -->
+    <span
+      v-if="dot && indent"
+      class="pointer-events-none absolute left-4 top-1/2 size-3 -translate-y-1/2 rounded-full"
+      :style="{ backgroundColor: dot }"
+    />
     <div class="flex min-w-0 flex-1 items-center gap-2">
+      <span
+        v-if="dot && !indent"
+        class="size-3 shrink-0 rounded-full"
+        :style="{ backgroundColor: dot }"
+      />
       <component
-        v-if="icon"
+        v-else-if="icon"
         :is="icon"
         class="size-4 shrink-0"
         :stroke-width="1.5"

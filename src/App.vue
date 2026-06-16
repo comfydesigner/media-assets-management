@@ -49,9 +49,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
           :active-category="filters.activeCategory.value"
           :selected-tags="filters.selectedTags"
           :tags="filters.displayedTags.value"
-          :tag-counts="filters.tagCounts"
+          :tag-counts="filters.tagCounts.value"
           :sort-mode="filters.tagSort.value"
-          :match-mode="filters.tagMatch.value"
+          :labels="filters.colorLabels"
+          :selected-labels="filters.selectedLabels"
+          :label-counts="filters.labelCounts.value"
           @select-category="filters.selectCategory"
           @select-tag="filters.selectTag"
           @add-tag="filters.addTag"
@@ -60,7 +62,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
           @delete-selected-tags="filters.deleteSelectedTags"
           @move-tag="filters.moveTag"
           @set-sort="filters.setTagSort"
-          @set-match="filters.setTagMatch"
+          @select-label="filters.selectLabel"
+          @rename-label="filters.renameLabel"
         />
         <Gallery :filters="filters" />
       </template>

@@ -7,7 +7,10 @@ import PreviewBadge from './PreviewBadge.vue'
 import AssetThumb from './AssetThumb.vue'
 import GroupBadge from './GroupBadge.vue'
 import { fmtClock, mockDuration, mockDurationSeconds, mockPolyCount, mockSampleRate } from './assetMeta'
+import { useExperiments } from '@/composables/useExperiments'
 import type { MediaType } from './types'
+
+const experiments = useExperiments()
 
 const props = withDefaults(
   defineProps<{
@@ -28,9 +31,18 @@ const props = withDefaults(
      *  (manage → below the tile · browse → hover overlay). */
     showName?: boolean
     showDetails?: boolean
+    /** Whether to show the color label line (Views menu → "Show labels"). */
+    showLabels?: boolean
     /** Job-group cover: number of ADDITIONAL outputs behind this card (0 = not a
      *  group). Drives the stacked-card edge + the clickable "+N" badge. */
     groupCount?: number
+    /** Color-label swatch (CSS color) for the display-only bottom-left pill.
+     *  Undefined → no label → no pill. Read-out only; labels are set from the
+     *  menu / toolbar / details, never by clicking the card. */
+    colorDot?: string
+    /** Color-label NAME, shown beside the dot so the label doesn't rely on color
+     *  alone (accessibility). */
+    colorName?: string
   }>(),
   {
     name: 'image00',
@@ -44,6 +56,7 @@ const props = withDefaults(
     preview: false,
     showName: true,
     showDetails: true,
+    showLabels: true,
     groupCount: 0,
   },
 )
@@ -226,20 +239,27 @@ const rootClass = computed(() => {
         </div>
 
         <!-- Persistent favorite badge: smaller/less intrusive than the hover pill,
-             shown when favorited & not hovering. -->
+             shown when favorited & not hovering. Top-RIGHT (same side as the hover
+             actions; the selected check sits top-LEFT — mirrors the dock list row). -->
         <div
-          v-if="favorite"
-          class="absolute left-2 top-2 z-10 flex items-center rounded-md bg-white p-1 shadow-[1px_1px_4px_rgba(0,0,0,0.2)] transition-opacity group-hover:opacity-0"
+          v-if="experiments.favorites && favorite"
+          class="absolute right-2 top-2 z-10 flex items-center rounded-md bg-white p-1 shadow-[1px_1px_4px_rgba(0,0,0,0.2)] transition-opacity group-hover:opacity-0"
           aria-hidden="true"
         >
           <Star class="size-3.5 text-yellow-400" fill="currentColor" :stroke-width="1.5" />
         </div>
 
-        <!-- Hover actions pill: star + ellipsis (shown on hover, even when selected) -->
+        <!-- Hover actions pill (shown on hover, even when selected). First slot is
+             Favorite when the favorites experiment is on, else Download takes that
+             spot. Then the "more" (…) menu trigger. -->
         <div
-          class="absolute left-2 top-2 z-20 flex items-center rounded-lg bg-white opacity-0 shadow-[1px_1px_4px_rgba(0,0,0,0.2)] transition-opacity group-hover:opacity-100"
+          class="absolute right-2 top-2 z-20 flex items-center rounded-lg bg-white opacity-0 shadow-[1px_1px_4px_rgba(0,0,0,0.2)] transition-opacity group-hover:opacity-100"
         >
-          <IconTooltip :label="favorite ? 'Remove from favorites' : 'Add to favorites'" side="bottom">
+          <IconTooltip
+            v-if="experiments.favorites"
+            :label="favorite ? 'Remove from favorites' : 'Add to favorites'"
+            side="bottom"
+          >
             <span
               class="flex size-8 items-center justify-center rounded-lg p-2 hover:bg-black/5"
               :class="favorite ? 'text-yellow-400' : 'text-black'"
@@ -251,12 +271,10 @@ const rootClass = computed(() => {
               <Star class="size-4" :fill="favorite ? 'currentColor' : 'none'" :stroke-width="1.5" />
             </span>
           </IconTooltip>
-          <!-- Download: only surfaced once the card is wide enough to comfortably
-               fit a third action (card width > 192px, in either Small/Large mode).
-               Driven by a container query on the card root — no JS measuring. -->
-          <IconTooltip label="Download" side="bottom">
+          <!-- Download fills the Favorite slot when favorites is gated off. -->
+          <IconTooltip v-else label="Download" side="bottom">
             <span
-              class="hidden size-8 items-center justify-center rounded-lg p-2 text-black hover:bg-black/5 @min-[192px]:flex"
+              class="flex size-8 items-center justify-center rounded-lg p-2 text-black hover:bg-black/5"
               role="button"
               aria-label="Download"
               @click.stop="$emit('download')"
@@ -267,6 +285,7 @@ const rootClass = computed(() => {
           </IconTooltip>
           <IconTooltip label="More actions" side="bottom">
             <span
+              data-asset-menu-trigger
               class="flex size-8 items-center justify-center rounded-lg p-2 text-black hover:bg-black/5"
               role="button"
               aria-label="More"
@@ -278,10 +297,10 @@ const rootClass = computed(() => {
           </IconTooltip>
         </div>
 
-        <!-- Selected overlay: check pill (top-right) -->
+        <!-- Selected overlay: check pill (top-LEFT — swapped with the actions). -->
         <div
           v-if="selected"
-          class="absolute right-2 top-2 z-10 flex items-center rounded-full bg-white p-1 shadow-[1px_1px_4px_rgba(0,0,0,0.2)]"
+          class="absolute left-2 top-2 z-10 flex items-center rounded-full bg-white p-1 shadow-[1px_1px_4px_rgba(0,0,0,0.2)]"
           aria-label="Selected"
         >
           <Check class="size-4 text-black" :stroke-width="2" />
@@ -290,7 +309,7 @@ const rootClass = computed(() => {
         <!-- Browse mode: name + details overlay on a gradient, revealed on hover.
              Each piece honours its view-option toggle; both off → no overlay. -->
         <div
-          v-if="browse && (showName || showDetails)"
+          v-if="browse && (showName || showDetails || (showLabels && colorDot))"
           class="pointer-events-none absolute inset-x-0 bottom-0 z-[5] flex flex-col gap-0.5 bg-gradient-to-t from-black/80 via-black/30 to-transparent px-2 pb-2 pt-8 opacity-0 transition-opacity group-hover:opacity-100"
         >
           <span v-if="showName" class="truncate text-sm leading-normal text-white">{{ name }}</span>
@@ -299,6 +318,14 @@ const rootClass = computed(() => {
             class="min-w-0 truncate text-xs leading-normal text-white/70"
           >
             {{ metaParts.join(' · ') }}
+          </span>
+          <!-- Color label: dot + name, same size/weight as the details line. -->
+          <span
+            v-if="showLabels && colorDot"
+            class="flex min-w-0 items-center gap-1 text-xs leading-normal text-white/70"
+          >
+            <span class="size-2.5 shrink-0 rounded-full" :style="{ backgroundColor: colorDot }" />
+            <span class="min-w-0 truncate">{{ colorName }}</span>
           </span>
         </div>
 
@@ -344,12 +371,16 @@ const rootClass = computed(() => {
         >
           {{ badgeText }}
         </div>
+
         </div>
       </div>
 
-      <!-- Card Info (manage mode only) — name + details, each toggleable. Both
-           off → the whole row is gone (AssetGrid then equalises the grid gaps). -->
-      <div v-if="!browse && (showName || showDetails)" class="flex flex-col px-[2px] pt-1">
+      <!-- Card Info (manage mode only) — name + details + label, each toggleable.
+           All off → the whole row is gone (AssetGrid then equalises the grid gaps). -->
+      <div
+        v-if="!browse && (showName || showDetails || (showLabels && colorDot))"
+        class="flex flex-col px-[2px] pt-1"
+      >
         <div class="flex items-end gap-2 pb-1">
           <div class="flex min-w-0 flex-1 flex-col gap-1">
             <div v-if="showName" class="flex w-full items-center rounded-[4px]">
@@ -358,20 +389,24 @@ const rootClass = computed(() => {
                 class="min-w-0 flex-1 text-sm leading-normal text-base-foreground"
               />
             </div>
+            <!-- Per-type meta (image: format · dimensions · video adds duration ·
+                 audio: format · duration · sample-rate) as ONE truncating line, so
+                 in narrow cards it ellipsizes within its column instead of letting a
+                 wide part (e.g. dimensions) overflow and collide with the group badge. -->
             <div
               v-if="showDetails"
-              class="flex w-full items-center gap-1 whitespace-nowrap text-xs leading-normal text-muted-foreground"
+              class="w-full min-w-0 truncate text-xs leading-normal text-muted-foreground"
             >
-              <!-- Per-type parts (image: format · dimensions · video adds duration ·
-                   audio: format · duration · sample-rate). All but the last stay
-                   whole; the last abbreviates when the row tightens. -->
-              <span
-                v-for="(p, i) in metaParts"
-                :key="i"
-                :class="i === metaParts.length - 1 ? 'min-w-0 truncate' : 'shrink-0'"
-              >
-                {{ p }}
-              </span>
+              {{ metaParts.join(' ') }}
+            </div>
+            <!-- Color label, under the details line: a dot + name at the same size
+                 and color as the meta line (accessible — not color alone). -->
+            <div
+              v-if="showLabels && colorDot"
+              class="flex w-full min-w-0 items-center gap-1 text-xs leading-normal text-muted-foreground"
+            >
+              <span class="size-2.5 shrink-0 rounded-full" :style="{ backgroundColor: colorDot }" />
+              <span class="min-w-0 truncate">{{ colorName }}</span>
             </div>
           </div>
           <!-- PREV. + "+N" group badge: same hierarchy, bottom-aligned right of the

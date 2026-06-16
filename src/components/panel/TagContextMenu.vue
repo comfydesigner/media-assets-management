@@ -2,7 +2,18 @@
 import { Pencil, Trash2 } from 'lucide-vue-next'
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
-const props = defineProps<{ x: number; y: number; multiple: boolean }>()
+const props = withDefaults(
+  defineProps<{
+    x: number
+    y: number
+    multiple: boolean
+    /** Noun used in the item labels ("Rename {noun}"). */
+    noun?: string
+    /** Labels are rename-only (no delete / no delete-selected). */
+    renameOnly?: boolean
+  }>(),
+  { noun: 'tag', renameOnly: false },
+)
 const emit = defineEmits<{ rename: []; delete: []; deleteSelected: []; close: [] }>()
 
 const menuRef = ref<HTMLElement | null>(null)
@@ -50,16 +61,16 @@ onBeforeUnmount(() => {
   >
     <!-- Multiple tags selected -->
     <button
-      v-if="multiple"
+      v-if="multiple && !renameOnly"
       type="button"
       class="flex h-8 w-full items-center gap-2 rounded-sm p-2 text-left transition-colors hover:bg-secondary-background focus:outline-none"
       @click="$emit('deleteSelected')"
     >
       <Trash2 class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
-      <span class="text-sm leading-normal text-base-foreground">Delete selected tags</span>
+      <span class="text-sm leading-normal text-base-foreground">Delete selected {{ noun }}s</span>
     </button>
 
-    <!-- Single tag -->
+    <!-- Single tag/label -->
     <template v-else>
       <button
         type="button"
@@ -67,15 +78,16 @@ onBeforeUnmount(() => {
         @click="$emit('rename')"
       >
         <Pencil class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
-        <span class="text-sm leading-normal text-base-foreground">Rename tag</span>
+        <span class="text-sm leading-normal text-base-foreground">Rename {{ noun }}</span>
       </button>
       <button
+        v-if="!renameOnly"
         type="button"
         class="flex h-8 w-full items-center gap-2 rounded-sm p-2 text-left transition-colors hover:bg-secondary-background focus:outline-none"
         @click="$emit('delete')"
       >
         <Trash2 class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
-        <span class="text-sm leading-normal text-base-foreground">Delete tag</span>
+        <span class="text-sm leading-normal text-base-foreground">Delete {{ noun }}</span>
       </button>
     </template>
   </div>

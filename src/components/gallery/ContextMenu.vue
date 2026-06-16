@@ -8,6 +8,7 @@ import {
   Info,
   Plus,
   Star,
+  Blend,
   Tag,
   Trash2,
   Waypoints,
@@ -17,9 +18,13 @@ import {
 } from 'lucide-vue-next'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MAX_TAG_LENGTH } from './types'
+import { COLOR_LABELS } from './labels'
 import KeybindBadge from './KeybindBadge.vue'
 import { useTabs } from '@/composables/useTabs'
+import { useExperiments } from '@/composables/useExperiments'
 import type { useGalleryFilters } from '@/composables/useGalleryFilters'
+
+const experiments = useExperiments()
 
 const props = withDefaults(
   defineProps<{
@@ -43,7 +48,7 @@ type Item = {
   id: string
   label: string
   icon: LucideIcon
-  submenu?: 'tags' | 'workflows'
+  submenu?: 'tags' | 'workflows' | 'colors'
   /** Keyboard shortcut hint shown as a trailing KeybindBadge. */
   key?: string
 }
@@ -53,6 +58,7 @@ const singleRows: Row[] = [
   { id: 'inspect', label: 'Inspect asset', icon: ZoomIn, key: 'Enter' },
   { id: 'details', label: 'Show details', icon: Info, key: 'i' },
   { id: 'favorite', label: 'Favorite', icon: Star },
+  { id: 'label', label: 'Label', icon: Blend, submenu: 'colors' },
   { id: 'tags', label: 'Add tags', icon: Tag, submenu: 'tags' },
   'divider',
   { id: 'download', label: 'Download', icon: Download },
@@ -66,6 +72,7 @@ const singleRows: Row[] = [
 const multiRows: Row[] = [
   { id: 'details', label: 'Show details', icon: Info, key: 'i' },
   { id: 'favorite', label: 'Favorite all', icon: Star },
+  { id: 'label', label: 'Label all', icon: Blend, submenu: 'colors' },
   { id: 'tags', label: 'Add tags', icon: Tag, submenu: 'tags' },
   'divider',
   { id: 'download', label: 'Download all', icon: Download },
@@ -85,9 +92,11 @@ const moreRows: Row[] = [
   'divider',
   { id: 'delete', label: 'Delete asset', icon: Trash2 },
 ]
-const activeRows = computed<Row[]>(() =>
-  props.variant === 'more' ? moreRows : props.multiple ? multiRows : singleRows,
-)
+const activeRows = computed<Row[]>(() => {
+  const base = props.variant === 'more' ? moreRows : props.multiple ? multiRows : singleRows
+  // Favoriting gated behind the experiment → drop the Favorite row when off.
+  return experiments.favorites ? base : base.filter((r) => r === 'divider' || r.id !== 'favorite')
+})
 
 // "Insert into workflow" submenu targets = the open workflow tabs (everything but
 // Media Assets). Derived from the real tab strip so we can flag the ACTIVE one
@@ -144,22 +153,22 @@ watch(query, () => {
 type TagModel = { label: string }
 // A tag is "applied" when every selected asset has it; count = assets with it.
 const isApplied = (label: string) => f.tagSelectionState(label) === 'all'
-const tagCount = (label: string) => f.tagCounts[label] ?? 0
+const tagCount = (label: string) => f.tagCounts.value[label] ?? 0
 const allTagModels = computed<TagModel[]>(() => f.tags.map((label) => ({ label })))
 
-const openSub = ref<null | 'tags' | 'workflows'>(null)
+const openSub = ref<null | 'tags' | 'workflows' | 'colors'>(null)
 const subPos = ref({ left: 0, top: 0 })
 // Whether the submenu actually opened to the LEFT of the parent (collision flip).
 // Drives which arrow key opens/closes it so the controls match what's on screen.
 const subFlipped = ref(false)
 // Workflow submenu matches the parent menu's width (264 context / 232 more); tags
 // stays its own width.
-const SUB_WIDTH = computed(() => ({ tags: 240, workflows: props.variant === 'more' ? 232 : 264 }))
+const SUB_WIDTH = computed(() => ({ tags: 240, workflows: props.variant === 'more' ? 232 : 264, colors: 200 }))
 // How far the submenu overlaps its parent's edge. A small overlap keeps the two
 // panels visually connected AND bridges the gap so a hover doesn't fall into
 // dead space (which would close the submenu) while moving toward it.
 const SUB_OVERLAP = 2
-function predictFlip(kind: 'tags' | 'workflows') {
+function predictFlip(kind: 'tags' | 'workflows' | 'colors') {
   const mr = menuRef.value?.getBoundingClientRect()
   if (!mr) return false
   return mr.right - 4 + SUB_WIDTH.value[kind] > window.innerWidth - 8
@@ -210,6 +219,19 @@ const subItems = computed(() =>
 const tagOverLimit = computed(() => tagQuery.value.trim().length > MAX_TAG_LENGTH)
 
 watch(tagQuery, () => (subActive.value = 0))
+
+/* ── Color-label submenu (single color per asset) ────────────────────────────
+ * "No label" (clear) followed by the 5 colors. Single-choice → picking applies
+ * to the selection and dismisses the menu. */
+const colorRows: { id: string | null; name: string; dot: string }[] = [
+  { id: null, name: 'No label', dot: '' },
+  ...COLOR_LABELS,
+]
+const isColorApplied = (id: string | null) => f.colorSelectionState(id) === 'all'
+function selectColor(id: string | null) {
+  f.setColorForSelection(id)
+  emit('close')
+}
 
 /* ── Actions ─────────────────────────────────────────────────────────────── */
 function selectAction(id: string) {
@@ -262,9 +284,19 @@ function openWorkflowSub() {
   })
 }
 
+function openColorSub() {
+  positionSub('label')
+  openSub.value = 'colors'
+  subActive.value = 0
+  const idx = rootItems.value.findIndex((it) => it.submenu === 'colors')
+  if (idx >= 0) active.value = idx
+  nextTick(() => clampSub())
+}
+
 function openSubFor(item: Item) {
   if (item.submenu === 'tags') openTagSub()
   else if (item.submenu === 'workflows') openWorkflowSub()
+  else if (item.submenu === 'colors') openColorSub()
 }
 
 // Picking a target fires the insert action with the chosen workflow's TAB ID, so
@@ -337,7 +369,12 @@ function handleKey(e: KeyboardEvent) {
   e.stopPropagation()
   hoverReady.value = false // keyboard nav owns the highlight until the mouse moves again
   if (openSub.value) {
-    const len = openSub.value === 'workflows' ? filteredWorkflows.value.length : subItems.value.length
+    const len =
+      openSub.value === 'workflows'
+        ? filteredWorkflows.value.length
+        : openSub.value === 'colors'
+          ? colorRows.length
+          : subItems.value.length
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       if (len) subActive.value = (subActive.value + 1) % len
@@ -349,6 +386,9 @@ function handleKey(e: KeyboardEvent) {
       if (openSub.value === 'workflows') {
         if (filteredWorkflows.value[subActive.value])
           selectWorkflow(filteredWorkflows.value[subActive.value]!.id)
+      } else if (openSub.value === 'colors') {
+        const c = colorRows[subActive.value]
+        if (c) selectColor(c.id)
       } else if (subItems.value[subActive.value]) {
         activateSub(subItems.value[subActive.value]!)
       }
@@ -454,8 +494,11 @@ function onClose() {
   emit('close')
 }
 function onOutside(e: PointerEvent) {
-  const t = e.target as Node
+  const t = e.target as HTMLElement
   if (menuRef.value?.contains(t) || subRef.value?.contains(t)) return
+  // The "more" trigger owns its own toggle (open→close) — don't let this close
+  // fire first on its pointerdown, or the trailing click would just reopen.
+  if (t.closest?.('[data-asset-menu-trigger]')) return
   emit('close')
 }
 </script>
@@ -611,5 +654,35 @@ function onOutside(e: PointerEvent) {
     <div v-if="filteredWorkflows.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">
       No matching workflows
     </div>
+  </div>
+
+  <!-- Color-label submenu — "No label" (clear) + 5 colors, single choice. -->
+  <div
+    v-if="openSub === 'colors'"
+    ref="subRef"
+    class="fixed z-50 flex flex-col items-start gap-1 overflow-hidden rounded-lg border border-border-default bg-base-background px-2 py-3 shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)]"
+    :style="{ left: `${subPos.left}px`, top: `${subPos.top}px`, width: `${SUB_WIDTH.colors}px` }"
+    @mouseenter="clearSubTimer()"
+  >
+    <button
+      v-for="(c, i) in colorRows"
+      :key="c.id ?? 'none'"
+      type="button"
+      class="flex h-8 w-full shrink-0 items-center gap-2 rounded-sm p-2 text-left transition-colors focus:outline-none"
+      :class="i === subActive ? 'bg-secondary-background' : ''"
+      @mousemove="subActive = i"
+      @click="selectColor(c.id)"
+    >
+      <span
+        v-if="c.dot"
+        class="size-3.5 shrink-0 rounded-full"
+        :style="{ backgroundColor: c.dot }"
+      />
+      <span v-else class="size-3.5 shrink-0 rounded-full border border-border-default" />
+      <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">{{ c.name }}</span>
+      <!-- Digit shortcut: rows 1..5 map to keys 1..5 ("No label" has none). -->
+      <KeybindBadge v-if="i >= 1" :key-label="String(i)" class="shrink-0" />
+      <Check v-if="isColorApplied(c.id)" class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
+    </button>
   </div>
 </template>

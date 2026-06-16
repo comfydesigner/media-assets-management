@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ArrowLeft, ExternalLink } from 'lucide-vue-next'
 import AssetCard from '@/components/gallery/AssetCard.vue'
 import AssetListRow from '@/components/gallery/AssetListRow.vue'
+import { colorLabelById } from '@/components/gallery/labels'
 import ContextMenu from '@/components/gallery/ContextMenu.vue'
 import ViewsMenu from '@/components/gallery/ViewsMenu.vue'
 import DockSearch from '@/components/gallery/DockSearch.vue'
@@ -26,6 +27,10 @@ defineEmits<{ openMedia: [] }>()
 // Shared gallery state (singleton) — the dock and the Media Assets tab show the
 // same assets/filters/drill, so switching/opening the tab preserves the view.
 const f = useGalleryFilters()
+// Display-only color label per card (undefined when unlabeled).
+const colorOf = (name: string) => colorLabelById(f.assetColors[name])
+const colorDotFor = (name: string) => colorOf(name)?.dot
+const colorNameFor = (name: string) => colorOf(name)?.name
 
 const TABS: { id: Category; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -55,6 +60,7 @@ const gridStyle = computed(() => {
 // cards; the list view is inherently a name+meta row. Both hidden → equal gaps.
 const showName = computed(() => f.viewOptions.value.showName)
 const showDetails = computed(() => f.viewOptions.value.showDetails)
+const showLabels = computed(() => f.viewOptions.value.showLabels)
 const infoHidden = computed(() => !showName.value && !showDetails.value)
 
 // Committed dock search query (filters the grid by asset name).
@@ -163,6 +169,7 @@ const {
   true,
   () => f.openQuickLook(),
   () => onMenuAction('details'), // "I" → toggle the details popover (same as the menu)
+  (n) => f.toggleLabelDigit(n), // 1..5 → toggle the Nth color label
 )
 
 // Delete confirmation (AlertDialog) — toolbar/context-menu delete routes here.
@@ -379,6 +386,9 @@ function onMenuAction(id: string, target?: string) {
           v-bind="a"
           :selected="sel.has(a.name)"
           :group-count="f.groupCounts.value[a.name] ?? 0"
+          :color-dot="colorDotFor(a.name)"
+          :color-name="colorNameFor(a.name)"
+          :show-labels="showLabels"
           @select="onCardClick(i, $event)"
           @contextmenu="onCardContextMenu(a.name, $event)"
           @toggle-favorite="f.favoriteFromCard(a.name)"
@@ -401,7 +411,10 @@ function onMenuAction(id: string, target?: string) {
           v-bind="a"
           :show-name="showName"
           :show-details="showDetails"
+          :show-labels="showLabels"
           :group-count="f.groupCounts.value[a.name] ?? 0"
+          :color-dot="colorDotFor(a.name)"
+          :color-name="colorNameFor(a.name)"
           :selected="sel.has(a.name)"
           @select="onCardClick(i, $event)"
           @contextmenu="onCardContextMenu(a.name, $event)"
@@ -446,7 +459,8 @@ function onMenuAction(id: string, target?: string) {
     <template v-if="sel.size">
       <div v-if="!toolbarFull" class="absolute inset-x-0 bottom-6 z-20 px-3">
         <SelectionToolbar
-          :count="sel.size"
+          :count="f.selectionCount.value"
+          :filters="f"
           condensed
           :favorited="f.allSelectedFavorited.value"
           @clear="f.clearSelection"
@@ -456,7 +470,8 @@ function onMenuAction(id: string, target?: string) {
       </div>
       <SelectionToolbar
         v-else
-        :count="sel.size"
+        :count="f.selectionCount.value"
+        :filters="f"
         :center-x="dockCenterX"
         :favorited="f.allSelectedFavorited.value"
         @clear="f.clearSelection"

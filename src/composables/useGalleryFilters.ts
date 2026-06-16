@@ -4,7 +4,6 @@ import {
   EXTRA_ASSETS,
   MEDIA_JOB_ASSETS,
   PREVIEW_ASSETS,
-  TAG_COUNTS,
   dimsForAspect,
   generateNames,
   randomAspect,
@@ -22,6 +21,8 @@ import {
   type ViewOptions,
 } from '@/components/gallery/types'
 import { MOCK_FILTER_KEYS } from '@/components/gallery/filters'
+import { COLOR_LABELS, LABEL_NONE, colorLabelById } from '@/components/gallery/labels'
+import { useExperiments } from '@/composables/useExperiments'
 
 /** Maps an asset's `mediaType` to the "Media type" filter option label. */
 const MEDIA_LABELS: Record<MediaType, string> = {
@@ -55,24 +56,27 @@ function createGalleryFilters() {
   const selectedTags = reactive(new Set<string>())
   /** Anchor for Shift-range select. Set on every non-Shift tag click. */
   const tagAnchor = ref<string | null>(null)
-  /**
-   * How multiple selected tags combine:
-   *   'all' (default) → intersection (asset must have EVERY selected tag). This is
-   *                     the "drill into a subset" / nested-folder behavior.
-   *   'any'           → union (asset has at least one). A broad gather.
-   * One GLOBAL mode (never per-pair), so N tags can't form ambiguous mixed logic.
-   */
-  const tagMatch = ref<'all' | 'any'>('all')
-  function toggleTagMatch() {
-    tagMatch.value = tagMatch.value === 'all' ? 'any' : 'all'
-  }
-  function setTagMatch(mode: 'all' | 'any') {
-    tagMatch.value = mode
-  }
+  // How multiple applied tags combine is now an experiment (see useExperiments):
+  //   match all (default) → intersection (asset must have EVERY tag) · the
+  //   "drill into a subset" behavior; match any → union (at least one).
+  // Controlled from the "Future options" menu in the top bar.
+  const experiments = useExperiments()
 
-  /** Reactive tag list + counts, so tags can be added at runtime (the + button). */
+  /** Reactive tag list, so tags can be added at runtime (the + button). */
   const tags = reactive<string[]>([...ALL_TAGS])
-  const tagCounts = reactive<Record<string, number>>({ ...TAG_COUNTS })
+  /** Count per tag, DERIVED from the live asset pool (excluding hidden previews)
+   *  so the sidebar number always matches what clicking the tag actually shows —
+   *  no hardcoded baseline to drift out of sync with the data. Every tag in
+   *  `tags` is present, so new / 0-asset tags read 0. */
+  const tagCounts = computed<Record<string, number>>(() => {
+    const counts: Record<string, number> = {}
+    for (const t of tags) counts[t] = 0
+    for (const a of assets) {
+      if (a.preview) continue
+      for (const t of a.tags) if (t in counts) counts[t]++
+    }
+    return counts
+  })
 
   /**
    * Tag sort mode. 'custom' = the manual (drag) order, default. 'alpha' = a
@@ -90,7 +94,6 @@ function createGalleryFilters() {
     const t = name.trim()
     if (!t || tags.includes(t)) return
     tags.unshift(t) // new tag appears at the top, right under the add-input
-    tagCounts[t] = 0
   }
 
   function renameTag(oldName: string, newName: string) {
@@ -98,8 +101,6 @@ function createGalleryFilters() {
     const i = tags.indexOf(oldName)
     if (!t || i < 0 || t === oldName || tags.includes(t)) return
     tags[i] = t
-    tagCounts[t] = tagCounts[oldName] ?? 0
-    delete tagCounts[oldName]
     if (selectedTags.has(oldName)) {
       selectedTags.delete(oldName)
       selectedTags.add(t)
@@ -126,7 +127,6 @@ function createGalleryFilters() {
     const i = tags.indexOf(name)
     if (i < 0) return
     tags.splice(i, 1)
-    delete tagCounts[name]
     selectedTags.delete(name)
     if (tagAnchor.value === name) tagAnchor.value = null
     assets.forEach((a) => {
@@ -140,6 +140,7 @@ function createGalleryFilters() {
     showPreviews: false,
     showName: true,
     showDetails: true,
+    showLabels: true,
   })
   /**
    * Top-level experience mode (replaces the old grid/masonry toggle):
@@ -295,15 +296,41 @@ function createGalleryFilters() {
     return n === 0 ? 'none' : n === sel.length ? 'all' : 'some'
   }
 
+  /* ── Color labels (a second classification axis, on top of tags) ───────────
+   * Single color per asset. Mock state keyed by asset name; mirrors the
+   * selection-based tag helpers so the context menu reads/writes it the same way. */
+  const assetColors = reactive<Record<string, string>>({})
+  /** Tri-state of a color across the selection (id = null → "No label"). */
+  function colorSelectionState(id: string | null): 'all' | 'some' | 'none' {
+    const sel = detailSelectionAssets.value
+    if (sel.length === 0) return 'none'
+    const has = (a: AssetRow) => (id === null ? !assetColors[a.name] : assetColors[a.name] === id)
+    const n = sel.filter(has).length
+    return n === 0 ? 'none' : n === sel.length ? 'all' : 'some'
+  }
+  /** Set (or clear with id = null) the color label on every selected asset. */
+  function setColorForSelection(id: string | null) {
+    for (const a of detailSelectionAssets.value) {
+      if (id === null) delete assetColors[a.name]
+      else assetColors[a.name] = id
+    }
+  }
+  /** Keyboard shortcut: 1..N → toggle the Nth palette color on the selection.
+   *  Pressing the same digit again (when the whole selection already has it)
+   *  clears it → "No label". Mirrors the context-menu Label submenu order. */
+  function toggleLabelDigit(n: number) {
+    const label = COLOR_LABELS[n - 1]
+    if (!label || selectedAssets.size === 0) return
+    setColorForSelection(colorSelectionState(label.id) === 'all' ? null : label.id)
+  }
+
   function addTagToAsset(a: AssetRow, tag: string) {
     if (a.tags.includes(tag)) return
-    a.tags = [...a.tags, tag]
-    tagCounts[tag] = (tagCounts[tag] ?? 0) + 1
+    a.tags = [...a.tags, tag] // tagCounts re-derives from asset.tags
   }
   function removeTagFromAsset(a: AssetRow, tag: string) {
     if (!a.tags.includes(tag)) return
     a.tags = a.tags.filter((x) => x !== tag)
-    tagCounts[tag] = Math.max(0, (tagCounts[tag] ?? 1) - 1)
   }
   /** Dropdown row toggle: if every selected asset has the tag → remove from all,
       otherwise add it to all (so 'some' → 'all'). */
@@ -415,34 +442,25 @@ function createGalleryFilters() {
     activeCategory.value = cat
     selectedTags.clear()
     tagAnchor.value = null
+    // Labels are a sidebar facet too — picking a category clears them as well, so
+    // "All" (and the others) fully reset the sidebar selection. Delete per-value
+    // (not .clear()) so the chip-bar computed re-runs — it tracks iteration, and
+    // an empty-set .clear() didn't reliably re-trigger it.
+    appliedFilters['label']?.clear()
+    bumpFilters()
+    labelAnchor.value = null
     drilledJobId.value = null // navigating the rail exits any per-job drill-in
   }
 
-  function selectTag(tag: string, event: MouseEvent) {
+  // Sidebar tag click — always single-select (Finder-style replace). Multi-select
+  // (Shift range / Cmd toggle) was removed: a tag is a single filter, and applying
+  // several at once is now an advanced/experimental flow via the filter palette +
+  // the "tag matching" experiment.
+  function selectTag(tag: string, _event?: MouseEvent) {
     const idx = tags.indexOf(tag)
     if (idx < 0) return
-
-    if (event.shiftKey && tagAnchor.value) {
-      const anchorIdx = tags.indexOf(tagAnchor.value)
-      const [start, end] = [Math.min(idx, anchorIdx), Math.max(idx, anchorIdx)]
-      selectedTags.clear()
-      for (let i = start; i <= end; i++) selectedTags.add(tags[i]!)
-      // Don't move the anchor on Shift — it stays at the original click.
-      return
-    }
-
-    if (event.metaKey || event.ctrlKey) {
-      if (selectedTags.has(tag)) selectedTags.delete(tag)
-      else selectedTags.add(tag)
-      tagAnchor.value = tag
-      return
-    }
-
-    // Plain click: additive toggle — clicking tags BUILDS UP a filter (drill into
-    // the intersection), and clicking an active tag removes it. This is what makes
-    // tags feel like nested folders for the VFX flow (vs. the old replace-on-click).
-    if (selectedTags.has(tag)) selectedTags.delete(tag)
-    else selectedTags.add(tag)
+    selectedTags.clear()
+    selectedTags.add(tag)
     tagAnchor.value = tag
   }
 
@@ -473,10 +491,90 @@ function createGalleryFilters() {
   const appliedFilters = reactive<Record<string, Set<string>>>({
     date: new Set(),
     media: new Set(),
+    label: new Set(),
     model: new Set(),
     lora: new Set(),
     workflow: new Set(),
   })
+  // Version tick bumped on every appliedFilters mutation. The chip bar + filter-
+  // applied flags read it so they reliably re-run: Vue's tracking of a nested
+  // reactive Set (appliedFilters[k]) inside a computed misses a programmatic
+  // empty-out (e.g. clearing labels from "All"), so we trigger explicitly.
+  const filterTick = ref(0)
+  function bumpFilters() {
+    filterTick.value++
+  }
+
+  /* ── Color labels as a sidebar facet ─────────────────────────────────────────
+   * The fixed palette doubles as a Tags-like list in the sidebar: clicking a
+   * label filters by it (via the shared appliedFilters['label'] set, whose values
+   * are label NAMES). Single-select by default; Shift = range, Cmd/Ctrl = additive
+   * — mirroring the tag list. The palette can't be added to or deleted, but each
+   * label can be RENAMED (the definable legend); the live name flows everywhere. */
+  const labelNames = computed(() => COLOR_LABELS.map((c) => c.name))
+  // Option list for the filter menus (reactive, so renames show through there too).
+  const labelFilterOptions = computed(() => [LABEL_NONE, ...labelNames.value])
+  // The applied-label set IS the sidebar's selection state (stable reference).
+  const selectedLabels = appliedFilters['label']!
+  // How many assets carry each label (by current name).
+  const labelCounts = computed(() => {
+    const out: Record<string, number> = {}
+    for (const c of COLOR_LABELS) out[c.name] = 0
+    for (const a of assets) {
+      const c = colorLabelById(assetColors[a.name])
+      if (c) out[c.name] = (out[c.name] ?? 0) + 1
+    }
+    return out
+  })
+  const labelAnchor = ref<string | null>(null)
+  function selectLabel(name: string, event: MouseEvent) {
+    const order = labelNames.value
+    const idx = order.indexOf(name)
+    if (idx < 0) return
+    const set = appliedFilters['label']!
+    if (event.shiftKey && labelAnchor.value) {
+      const a = order.indexOf(labelAnchor.value)
+      if (a >= 0) {
+        const [s, e] = [Math.min(idx, a), Math.max(idx, a)]
+        set.clear()
+        for (let i = s; i <= e; i++) set.add(order[i]!)
+        bumpFilters()
+        return
+      }
+    }
+    if (event.metaKey || event.ctrlKey) {
+      if (set.has(name)) set.delete(name)
+      else set.add(name)
+      labelAnchor.value = name
+      bumpFilters()
+      return
+    }
+    // Plain click: single-select (replace) — one label at a time by default.
+    set.clear()
+    set.add(name)
+    labelAnchor.value = name
+    bumpFilters()
+  }
+  /** Rename a label (definable legend). Fixed id/dot; only the name changes, and
+   *  any active filter / anchor on the old name follows it. No add / no delete. */
+  function renameLabel(id: string, newName: string) {
+    const c = COLOR_LABELS.find((x) => x.id === id)
+    if (!c) return
+    const to = newName.trim()
+    // Reject empties and collisions (names are the filter key + must stay unique).
+    if (!to || to === c.name) return
+    if (COLOR_LABELS.some((x) => x.id !== id && x.name === to)) return
+    const from = c.name
+    c.name = to
+    const set = appliedFilters['label']!
+    if (set.has(from)) {
+      set.delete(from)
+      set.add(to)
+      bumpFilters()
+    }
+    if (labelAnchor.value === from) labelAnchor.value = to
+  }
+
   /** Favorited is a single toggle, not a value list. */
   const favorited = ref(false)
   /** Previews is a single toggle (like Favorited) — filters to just the temporary
@@ -493,10 +591,12 @@ function createGalleryFilters() {
     const s = appliedFilters[key]
     if (!s) return
     s.has(value) ? s.delete(value) : s.add(value)
+    bumpFilters()
   }
   /** Chip × — always removes. */
   function removeFilter(key: string, value: string) {
     appliedFilters[key]?.delete(value)
+    bumpFilters()
   }
   function toggleFavorited() {
     favorited.value = !favorited.value
@@ -512,12 +612,24 @@ function createGalleryFilters() {
       if (!on) previews.value = false
     },
   )
+  // Favoriting is an experiment (off by default). Turning it OFF clears any active
+  // favorite filter / Favorites category so no hidden state lingers.
+  watch(
+    () => experiments.favorites,
+    (on) => {
+      if (!on) {
+        favorited.value = false
+        if (activeCategory.value === 'favorites') activeCategory.value = 'all'
+      }
+    },
+  )
   function filterTypeCount(key: string) {
     return appliedFilters[key]?.size ?? 0
   }
 
   const anyFilterApplied = computed(
     () =>
+      (void filterTick.value, false) ||
       favorited.value ||
       previews.value ||
       searchQuery.value.trim().length > 0 ||
@@ -532,12 +644,14 @@ function createGalleryFilters() {
     selectedTags.clear()
     tagAnchor.value = null
     MOCK_FILTER_KEYS.forEach((k) => appliedFilters[k]!.clear())
+    bumpFilters()
   }
 
   /** Flat list for the under-header chip bar: tags + mock filter values + favorited.
    *  (The free-text search is NOT a chip — it stays in the search bar itself, with
    *  its own clear ✕; it still counts toward anyFilterApplied + clearAllFilters.) */
   const appliedFilterChips = computed(() => {
+    void filterTick.value // re-run on any appliedFilters mutation (see bumpFilters)
     const out: { key: string; value: string; label: string }[] = []
     for (const t of selectedTags) out.push({ key: 'tag', value: t, label: t })
     for (const k of MOCK_FILTER_KEYS)
@@ -595,12 +709,11 @@ function createGalleryFilters() {
     }
 
     if (selectedTags.size > 0) {
-      // 'all' → intersection (must have every selected tag · the folder-drill
-      // default); 'any' → union (has at least one).
-      result =
-        tagMatch.value === 'all'
-          ? result.filter((a) => [...selectedTags].every((t) => a.tags.includes(t)))
-          : result.filter((a) => a.tags.some((t) => selectedTags.has(t)))
+      // match all (default) → intersection (every selected tag · the folder-drill
+      // default); match any (experiment) → union (has at least one).
+      result = experiments.tagMatchAny
+        ? result.filter((a) => a.tags.some((t) => selectedTags.has(t)))
+        : result.filter((a) => [...selectedTags].every((t) => a.tags.includes(t)))
     }
 
     // Media type is REAL (driven by each asset's `mediaType`) — its applied values
@@ -609,6 +722,16 @@ function createGalleryFilters() {
     const media = appliedFilters['media']
     if (media && media.size > 0) {
       result = result.filter((a) => media.has(MEDIA_LABELS[a.mediaType ?? 'image']))
+    }
+
+    // Color-label filter (REAL): keep assets whose label NAME (or "No label") is
+    // among the selected values.
+    const label = appliedFilters['label']
+    if (label && label.size > 0) {
+      result = result.filter((a) => {
+        const c = colorLabelById(assetColors[a.name])
+        return label.has(c ? c.name : LABEL_NONE)
+      })
     }
 
     // The Favorited filter is REAL (favoriting is real asset data) — like Media
@@ -696,17 +819,31 @@ function createGalleryFilters() {
       (a) => !a.jobId || !covers.has(a.jobId) || covers.get(a.jobId) === a.name,
     )
   })
-  /** cover name → number of ADDITIONAL outputs behind it (drives the +N badge). */
+  /** cover name → TOTAL outputs the job produced (cover included). Drives the
+   *  group badge (⧉N) and the group-aware selection count. */
   const groupCounts = computed(() => {
     const counts: Record<string, number> = {}
-    // No nested grouping: inside a drilled job, members never carry a +N badge.
+    // No nested grouping: inside a drilled job, members never carry a group badge.
     if (drilledJobId.value) return counts
     for (const [job, members] of jobMembers.value) {
       if (members.length < 2) continue
       const coverName = jobCovers.value.get(job)
-      if (coverName) counts[coverName] = members.length - 1
+      if (coverName) counts[coverName] = members.length
     }
     return counts
+  })
+
+  /**
+   * Count shown in the selection toolbar. When grouping is on, a selected GROUP
+   * COVER stands in for the whole job, so it counts as ALL the outputs it groups
+   * (its ⧉N badge = total group size) rather than a single card. Off / drilled
+   * in → each selected card counts 1.
+   */
+  const selectionCount = computed(() => {
+    if (!viewOptions.value.groupByJob || drilledJobId.value) return selectedAssets.size
+    let total = 0
+    for (const name of selectedAssets) total += groupCounts.value[name] ?? 1
+    return total
   })
 
   /** True when every currently-visible (displayed) asset is already selected. */
@@ -722,17 +859,20 @@ function createGalleryFilters() {
     else displayAssets.value.forEach((a) => selectedAssets.add(a.name))
   }
 
-  /** Header text per user spec:
+  /** Header text:
    *  - 0 tags: active category label
    *  - 1 tag : `Tagged with "name"`
-   *  - 2+    : `Tagged with multiple tags`
+   *  - 2+    : mode-aware — `Tagged with all of these` (intersection, default) or
+   *            `Tagged with any of these` (union, when the match-any experiment is on),
+   *            so the AND/OR logic is explicit (the chips name the actual tags).
    */
   const headerTitle = computed(() => {
     if (selectedTags.size === 1) {
       const [only] = selectedTags
       return `Tagged with "${only}"`
     }
-    if (selectedTags.size > 1) return 'Tagged with multiple tags'
+    if (selectedTags.size > 1)
+      return experiments.tagMatchAny ? 'Tagged with any of these' : 'Tagged with all of these'
     return CATEGORY_LABELS[activeCategory.value]
   })
 
@@ -762,9 +902,6 @@ function createGalleryFilters() {
     // actions
     selectCategory,
     selectTag,
-    tagMatch,
-    toggleTagMatch,
-    setTagMatch,
     addTag,
     toggleTag,
     renameTag,
@@ -809,6 +946,17 @@ function createGalleryFilters() {
     toggleTagForSelection,
     removeTagFromSelection,
     createTagForSelection,
+    // color labels
+    assetColors,
+    colorSelectionState,
+    setColorForSelection,
+    toggleLabelDigit,
+    labelFilterOptions,
+    colorLabels: COLOR_LABELS,
+    selectedLabels,
+    labelCounts,
+    selectLabel,
+    renameLabel,
     renameAsset,
     // inspect lightbox
     inspectOpen,
@@ -827,6 +975,7 @@ function createGalleryFilters() {
     filteredAssets,
     displayAssets,
     groupCounts,
+    selectionCount,
     drilledJobId,
     drilledLabel,
     openJob,

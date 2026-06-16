@@ -11,10 +11,19 @@ type Experiments = {
   /** Surface the Layout segmented control directly on the gallery header
    *  (instead of only inside the Views menu). */
   headerLayoutSwitcher: boolean
+  /** When several tags are applied (via the filter palette), match ANY of them
+   *  (union / OR) instead of ALL (intersection / AND). Off = match all. */
+  tagMatchAny: boolean
+  /** Favoriting (the ⭐ axis). Off by default — favoriting is being superseded by
+   *  color labels, so the whole feature (sidebar category, filter, all star
+   *  buttons/badges) only appears when this is on. */
+  favorites: boolean
 }
 
 const defaults: Experiments = {
   headerLayoutSwitcher: false,
+  tagMatchAny: false,
+  favorites: false,
 }
 
 function load(): Experiments {

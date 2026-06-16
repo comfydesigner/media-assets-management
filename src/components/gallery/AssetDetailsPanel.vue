@@ -3,11 +3,13 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { Check, Copy, Download, Ellipsis, PanelRight, Sparkles, Star, X } from 'lucide-vue-next'
 import TagSelector from './TagSelector.vue'
 import ContextMenu from './ContextMenu.vue'
+import ColorLabelButton from './ColorLabelButton.vue'
 import AssetThumb from './AssetThumb.vue'
 import { mockDuration, mockFps, mockGeneration, mockPolyCount, mockSampleRate } from './assetMeta'
 import IconTooltip from '@/components/ui/IconTooltip.vue'
 import { useAssetDrag } from '@/composables/useAssetDrag'
 import { useTabs } from '@/composables/useTabs'
+import { useExperiments } from '@/composables/useExperiments'
 import type { useGalleryFilters } from '@/composables/useGalleryFilters'
 
 const props = withDefaults(
@@ -16,6 +18,7 @@ const props = withDefaults(
 )
 defineEmits<{ togglePanel: [] }>()
 const f = props.filters
+const experiments = useExperiments()
 
 const count = computed(() => f.selectedAssets.size)
 const single = computed(() => f.detailAsset.value) // non-null only when exactly 1
@@ -302,6 +305,7 @@ function onMoreAction(id: string, target?: string) {
             <Download class="size-4" :stroke-width="1.5" />
           </button>
           <IconTooltip
+            v-if="experiments.favorites"
             :label="f.allSelectedFavorited.value ? 'Remove from favorites' : 'Add to favorites'"
           >
             <button
@@ -332,6 +336,13 @@ function onMoreAction(id: string, target?: string) {
           </IconTooltip>
         </div>
       </template>
+
+      <!-- LABEL — single color, grouped with TAGS as the editable classification. -->
+      <div class="h-px w-full bg-border-subtle" />
+      <div class="flex flex-col gap-2 p-4">
+        <span class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Label</span>
+        <ColorLabelButton :filters="f" variant="pill" placement="bottom" />
+      </div>
 
       <!-- TAGS -->
       <div class="h-px w-full bg-border-subtle" />
@@ -382,7 +393,7 @@ function onMoreAction(id: string, target?: string) {
             class="absolute left-0 right-0 top-full z-30 mt-1"
             :query="query"
             :tags="f.tags"
-            :counts="f.tagCounts"
+            :counts="f.tagCounts.value"
             :state="f.tagSelectionState"
             @toggle="onToggle"
             @create="onCreate"

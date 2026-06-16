@@ -5,7 +5,9 @@ import Tooltip from '@/components/ui/Tooltip.vue'
 import TooltipTrigger from '@/components/ui/TooltipTrigger.vue'
 import TooltipContent from '@/components/ui/TooltipContent.vue'
 import KeybindBadge from './KeybindBadge.vue'
+import { colorLabelByName } from './labels'
 import { DATE_PRESETS, FILTERS, filterByKey, type FilterDef } from './filters'
+import { useExperiments } from '@/composables/useExperiments'
 import type { useGalleryFilters } from '@/composables/useGalleryFilters'
 
 // The dock's Filter button (Figma 1778-19586 / 1778-19593). Search is split out
@@ -19,6 +21,7 @@ import type { useGalleryFilters } from '@/composables/useGalleryFilters'
 // mirrors the SearchBar's filter sections for visual consistency.
 const props = defineProps<{ filters: ReturnType<typeof useGalleryFilters> }>()
 const f = props.filters
+const experiments = useExperiments()
 
 const open = ref(false)
 const btnRef = ref<HTMLElement | null>(null)
@@ -54,6 +57,8 @@ const subFlipped = ref(false) // submenu opened to the LEFT (collision)
 function optionsFor(key: string): string[] {
   if (key === 'tag') return f.tags
   if (key === 'date') return DATE_PRESETS
+  // Labels are renameable → read the live names, not the static def options.
+  if (key === 'label') return f.labelFilterOptions.value
   return filterByKey(key).options ?? []
 }
 function isApplied(key: string, value: string): boolean {
@@ -83,6 +88,7 @@ const rootCats = computed(() => {
   return FILTERS.filter(
     (d) =>
       (d.key !== 'previews' || f.viewOptions.value.showPreviews) &&
+      (d.key !== 'favorited' || experiments.favorites) &&
       (!q || d.label.toLowerCase().includes(q)),
   )
 })
@@ -101,6 +107,11 @@ const subValues = computed(() => {
   return optionsFor(openSub.value).filter((v) => !q || v.toLowerCase().includes(q))
 })
 const subDef = computed(() => (openSub.value ? filterByKey(openSub.value) : null))
+
+// Color swatch for a Label filter value ('' = "No label" → ring); null otherwise.
+function labelDot(key: string, value: string): string | null {
+  return key === 'label' ? (colorLabelByName(value)?.dot ?? '') : null
+}
 
 /* ── Flat value search (mirrors the tab SearchBar) ───────────────────────────
  * When the root search has text, we ALSO match VALUES across every category and
@@ -134,7 +145,12 @@ function navIndexOfCat(def: FilterDef) {
   return navItems.value.findIndex((it) => it.t === 'cat' && it.def.key === def.key)
 }
 
-watch(query, () => (active.value = 0))
+// Typing in the ROOT search returns focus to the root (Linear-style): collapse any
+// open submenu so you don't end up with a filtered root list AND a stale flyout.
+watch(query, () => {
+  active.value = 0
+  if (openSub.value) closeSub()
+})
 watch(subQuery, () => (subActive.value = 0))
 
 /* ── Submenu positioning (mirrors ContextMenu) ───────────────────────────── */
@@ -264,6 +280,17 @@ function onCatEnter(def: FilterDef) {
       if (openSub.value) closeSub()
     }, 180)
   }
+}
+// Search-mode value rows have no submenu of their own — hovering one should
+// collapse a category submenu opened from a sibling row (same delayed close as
+// hovering a no-sub category). The submenu's own @mouseenter cancels this, so
+// heading INTO the flyout doesn't close it.
+function onValueEnter() {
+  if (!hoverReady.value || !openSub.value) return
+  clearSubTimer()
+  subTimer = setTimeout(() => {
+    if (openSub.value) closeSub()
+  }, 180)
 }
 
 /* ── Keyboard (window-capture; owns its keys regardless of focus) ─────────── */
@@ -458,17 +485,28 @@ const triggerClass =
                 :title="`${filterByKey(it.key).label}: ${it.value}`"
                 class="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left transition-colors"
                 :class="idx === active ? 'bg-secondary-background' : ''"
+                @mouseenter="onValueEnter"
                 @mousemove="hoverReady && (active = idx)"
                 @click="toggleOption(it.key, it.value)"
               >
+                <!-- Icon-only: the per-category icon stands in for the category, so
+                     the value list doesn't read as a repetitive wall of "Category:".
+                     (The category drill-rows above act as the icon legend.) Label
+                     values show their color swatch instead of the palette icon. -->
+                <span
+                  v-if="labelDot(it.key, it.value) !== null"
+                  class="size-3.5 shrink-0 rounded-full"
+                  :class="labelDot(it.key, it.value) ? '' : 'border border-border-default'"
+                  :style="labelDot(it.key, it.value) ? { backgroundColor: labelDot(it.key, it.value)! } : {}"
+                />
                 <component
+                  v-else
                   :is="filterByKey(it.key).icon"
                   class="size-4 shrink-0 text-muted-foreground"
                   :stroke-width="1.5"
                 />
-                <span class="min-w-0 flex-1 truncate text-sm leading-normal">
-                  <span class="text-muted-foreground">{{ filterByKey(it.key).label }}:&nbsp;</span>
-                  <span class="font-medium text-base-foreground">{{ it.value }}</span>
+                <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">
+                  {{ it.value }}
                 </span>
                 <Check
                   v-if="isApplied(it.key, it.value)"
@@ -528,6 +566,12 @@ const triggerClass =
             @mousemove="subActive = i"
             @click="toggleOption(openSub!, value)"
           >
+            <span
+              v-if="openSub === 'label'"
+              class="size-3.5 shrink-0 rounded-full"
+              :class="colorLabelByName(value)?.dot ? '' : 'border border-border-default'"
+              :style="colorLabelByName(value)?.dot ? { backgroundColor: colorLabelByName(value)!.dot } : {}"
+            />
             <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">{{ value }}</span>
             <Check
               v-if="isApplied(openSub!, value)"

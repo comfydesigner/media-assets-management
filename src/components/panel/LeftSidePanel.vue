@@ -3,17 +3,20 @@ import {
   CircleHelp,
   Folder,
   Star,
+  Blend,
   Tag as TagIcon,
   Upload,
   X,
 } from 'lucide-vue-next'
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NavItem from './NavItem.vue'
+import { useExperiments } from '@/composables/useExperiments'
 import ImageAiEditIcon from '@/components/icons/ImageAiEditIcon.vue'
 import TagContextMenu from './TagContextMenu.vue'
-import TagMenu, { type TagMatch, type TagSort } from './TagMenu.vue'
+import TagMenu, { type TagSort } from './TagMenu.vue'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import { MAX_TAG_LENGTH, type Category } from '@/components/gallery/types'
+import type { ColorLabel } from '@/components/gallery/labels'
 
 const props = defineProps<{
   activeCategory: Category
@@ -21,7 +24,11 @@ const props = defineProps<{
   tags: string[]
   tagCounts: Record<string, number>
   sortMode: TagSort
-  matchMode: TagMatch
+  /** Fixed color-label palette (renameable; no add/delete). */
+  labels: ColorLabel[]
+  /** Applied label filter — the sidebar Labels selection (label NAMES). */
+  selectedLabels: ReadonlySet<string>
+  labelCounts: Record<string, number>
 }>()
 const emit = defineEmits<{
   'select-category': [value: Category]
@@ -32,15 +39,22 @@ const emit = defineEmits<{
   'delete-selected-tags': []
   'move-tag': [from: number, to: number]
   'set-sort': [mode: TagSort]
-  'set-match': [mode: TagMatch]
+  'select-label': [name: string, event: MouseEvent]
+  'rename-label': [id: string, newName: string]
 }>()
 
-const topNav: { label: string; icon: any; key: Category }[] = [
+const experiments = useExperiments()
+
+// Favorites is gated behind the "Favorites (star)" experiment — dropped from the
+// category list when the flag is off.
+const topNav = computed<{ label: string; icon: any; key: Category }[]>(() => [
   { label: 'All', icon: Folder, key: 'all' },
-  { label: 'Favorites', icon: Star, key: 'favorites' },
+  ...(experiments.favorites
+    ? [{ label: 'Favorites', icon: Star, key: 'favorites' as Category }]
+    : []),
   { label: 'Generated', icon: ImageAiEditIcon, key: 'generated' },
   { label: 'Uploaded', icon: Upload, key: 'imported' },
-]
+])
 
 /* Add-tag input */
 const adding = ref(false)
@@ -81,6 +95,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   ro?.disconnect()
   window.removeEventListener('pointerdown', onAddOutside, true)
+  window.removeEventListener('pointerdown', onRenameOutside, true)
+  window.removeEventListener('pointerdown', onLabelRenameOutside, true)
 })
 watch([() => props.tags.length, adding], () => nextTick(updateOverflow))
 
@@ -105,7 +121,13 @@ function cancel() {
 const tagMenu = ref<{ x: number; y: number; tag: string; multiple: boolean } | null>(null)
 const renaming = ref<string | null>(null)
 const renameValue = ref('')
+// Function ref (not a string ref): the input lives inside the tag v-for, where a
+// string ref would resolve to an ARRAY — so focus()/select() silently no-op. Only
+// one rename input is ever mounted (v-if), so this captures that single element.
 const renameInputRef = ref<HTMLInputElement | null>(null)
+function setRenameInput(el: unknown) {
+  renameInputRef.value = (el as HTMLInputElement) ?? null
+}
 
 function onTagContextMenu(tag: string, e: MouseEvent) {
   e.preventDefault()
@@ -126,15 +148,19 @@ function confirmTagDelete() {
   else if (d.tag) emit('delete-tag', d.tag)
   tagDelete.value = null
 }
-async function startRename() {
-  const tag = tagMenu.value?.tag
-  tagMenu.value = null
-  if (!tag) return
+// Enter rename mode for a tag, then focus + select-all so the user can type over
+// it immediately. Shared by the context-menu "Rename tag" and double-click.
+async function beginRename(tag: string) {
   renaming.value = tag
   renameValue.value = tag
   await nextTick()
   renameInputRef.value?.focus()
   renameInputRef.value?.select()
+}
+function startRename() {
+  const tag = tagMenu.value?.tag
+  tagMenu.value = null
+  if (tag) beginRename(tag)
 }
 function commitRename() {
   const from = renaming.value
@@ -145,6 +171,18 @@ function commitRename() {
 function cancelRename() {
   renaming.value = null
 }
+// Commit the rename when the user interacts ANYWHERE outside the rename field —
+// selecting another tag, clicking the grid, etc. (`@blur` alone misses cases and
+// can be flaky.) Listener is attached only while renaming, and after the click
+// that started it, so it never dismisses itself immediately.
+function onRenameOutside(e: PointerEvent) {
+  const row = renameInputRef.value?.parentElement
+  if (row && !row.contains(e.target as Node)) commitRename()
+}
+watch(renaming, (val) => {
+  if (val) window.addEventListener('pointerdown', onRenameOutside, true)
+  else window.removeEventListener('pointerdown', onRenameOutside, true)
+})
 function onDeleteTag() {
   const tag = tagMenu.value?.tag
   tagMenu.value = null
@@ -171,6 +209,50 @@ function onDragEnd() {
   dragFrom.value = null
   dragOver.value = null
 }
+
+/* ── Labels (fixed palette: renameable, no add / no delete) ───────────────────
+ * Mirrors the tag rename flow but keyed by the label's stable id. */
+const labelMenu = ref<{ x: number; y: number; id: string } | null>(null)
+const renamingLabel = ref<string | null>(null) // label id
+const renameLabelValue = ref('')
+const renameLabelInputRef = ref<HTMLInputElement | null>(null)
+function setRenameLabelInput(el: unknown) {
+  renameLabelInputRef.value = (el as HTMLInputElement) ?? null
+}
+function onLabelContextMenu(label: ColorLabel, e: MouseEvent) {
+  e.preventDefault()
+  labelMenu.value = { x: e.clientX, y: e.clientY, id: label.id }
+}
+async function beginRenameLabel(label: ColorLabel) {
+  renamingLabel.value = label.id
+  renameLabelValue.value = label.name
+  await nextTick()
+  renameLabelInputRef.value?.focus()
+  renameLabelInputRef.value?.select()
+}
+function startRenameLabel() {
+  const id = labelMenu.value?.id
+  labelMenu.value = null
+  const label = props.labels.find((l) => l.id === id)
+  if (label) beginRenameLabel(label)
+}
+function commitRenameLabel() {
+  const id = renamingLabel.value
+  const to = renameLabelValue.value.trim()
+  if (id && to) emit('rename-label', id, to)
+  renamingLabel.value = null
+}
+function cancelRenameLabel() {
+  renamingLabel.value = null
+}
+function onLabelRenameOutside(e: PointerEvent) {
+  const row = renameLabelInputRef.value?.parentElement
+  if (row && !row.contains(e.target as Node)) commitRenameLabel()
+}
+watch(renamingLabel, (val) => {
+  if (val) window.addEventListener('pointerdown', onLabelRenameOutside, true)
+  else window.removeEventListener('pointerdown', onLabelRenameOutside, true)
+})
 </script>
 
 <template>
@@ -193,7 +275,7 @@ function onDragEnd() {
           :key="item.key"
           :label="item.label"
           :icon="item.icon"
-          :selected="activeCategory === item.key && selectedTags.size === 0"
+          :selected="activeCategory === item.key && selectedTags.size === 0 && selectedLabels.size === 0"
           @click="emit('select-category', item.key)"
         />
       </div>
@@ -208,10 +290,8 @@ function onDragEnd() {
           </div>
           <TagMenu
             :mode="sortMode"
-            :match-mode="matchMode"
             @add="startAdding"
             @select="emit('set-sort', $event)"
-            @set-match="emit('set-match', $event)"
           />
         </div>
 
@@ -240,6 +320,7 @@ function onDragEnd() {
               placeholder="New tag"
               :maxlength="MAX_TAG_LENGTH"
               class="min-w-0 flex-1 bg-transparent text-sm leading-normal text-base-foreground placeholder:text-muted-foreground focus:outline-none"
+              @keydown.stop
               @keydown.enter="commit"
               @keydown.esc="cancel"
             />
@@ -269,16 +350,18 @@ function onDragEnd() {
             @drop="onDrop(i)"
             @dragend="onDragEnd"
           >
-            <!-- Inline rename input -->
+            <!-- Inline rename input — an azure ring (+ the pre-selected text) makes
+                 it read clearly as an ACTIVE editable field, not just a selected tag. -->
             <div
               v-if="renaming === tag"
-              class="flex h-10 min-h-10 shrink-0 items-center gap-2 rounded-lg bg-tertiary-background pl-10 pr-4"
+              class="flex h-10 min-h-10 shrink-0 items-center gap-2 rounded-lg bg-tertiary-background pl-10 pr-4 ring-1 ring-inset ring-azure-600"
             >
               <input
-                ref="renameInputRef"
+                :ref="setRenameInput"
                 v-model="renameValue"
                 type="text"
                 class="min-w-0 flex-1 bg-transparent text-sm leading-normal text-base-foreground focus:outline-none"
+                @keydown.stop
                 @keydown.enter="commitRename"
                 @keydown.esc="cancelRename"
                 @blur="commitRename"
@@ -288,12 +371,60 @@ function onDragEnd() {
               v-else
               :label="tag"
               :count="tagCounts[tag]"
-              :selected="selectedTags.has(tag)"
+              :selected="selectedTags.size === 1 && selectedTags.has(tag)"
               :indent="true"
               @click="emit('select-tag', tag, $event)"
+              @dblclick="beginRename(tag)"
               @contextmenu="onTagContextMenu(tag, $event)"
             />
           </div>
+        </div>
+      </div>
+
+      <!-- Labels — a fixed color palette that doubles as a filter facet (like
+           Tags). Renameable (the definable legend); can't be added to or deleted.
+           Shares the remaining height equally with Tags (both flex-1). -->
+      <div class="flex min-h-0 flex-1 flex-col">
+        <div class="flex h-10 shrink-0 items-center gap-2 px-4">
+          <Blend class="size-4 shrink-0" :stroke-width="1.5" />
+          <span class="text-sm leading-normal text-base-foreground">Labels</span>
+        </div>
+        <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <template v-for="label in labels" :key="label.id">
+            <!-- Inline rename (azure ring + pre-selected text), same affordance as
+                 tag rename. The dot stays so you keep the color while retyping. -->
+            <div
+              v-if="renamingLabel === label.id"
+              class="relative flex h-10 min-h-10 items-center rounded-lg bg-tertiary-background pl-10 pr-4 ring-1 ring-inset ring-azure-600"
+            >
+              <span
+                class="pointer-events-none absolute left-4 top-1/2 size-3 -translate-y-1/2 rounded-full"
+                :style="{ backgroundColor: label.dot }"
+              />
+              <input
+                :ref="setRenameLabelInput"
+                v-model="renameLabelValue"
+                type="text"
+                :maxlength="MAX_TAG_LENGTH"
+                class="min-w-0 flex-1 bg-transparent text-sm leading-normal text-base-foreground focus:outline-none"
+                @keydown.stop
+                @keydown.enter="commitRenameLabel"
+                @keydown.esc="cancelRenameLabel"
+                @blur="commitRenameLabel"
+              />
+            </div>
+            <NavItem
+              v-else
+              :label="label.name"
+              :dot="label.dot"
+              :count="labelCounts[label.name]"
+              :selected="selectedLabels.has(label.name)"
+              indent
+              @click="emit('select-label', label.name, $event)"
+              @dblclick="beginRenameLabel(label)"
+              @contextmenu="onLabelContextMenu(label, $event)"
+            />
+          </template>
         </div>
       </div>
 
@@ -313,6 +444,17 @@ function onDragEnd() {
         @delete="onDeleteTag"
         @delete-selected="onDeleteSelectedTags"
         @close="tagMenu = null"
+      />
+      <!-- Labels are rename-only (no delete). -->
+      <TagContextMenu
+        v-if="labelMenu"
+        :x="labelMenu.x"
+        :y="labelMenu.y"
+        :multiple="false"
+        noun="label"
+        rename-only
+        @rename="startRenameLabel"
+        @close="labelMenu = null"
       />
     </Teleport>
 

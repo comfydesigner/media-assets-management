@@ -109,7 +109,7 @@ onBeforeUnmount(() => {
           bare
           :query="query"
           :tags="f.tags"
-          :counts="f.tagCounts"
+          :counts="f.tagCounts.value"
           :state="f.tagSelectionState"
           @toggle="onToggle"
           @create="onCreate"

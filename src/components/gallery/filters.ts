@@ -1,5 +1,6 @@
-import { Box, Calendar, Eye, Images, Star, Tag as TagIcon, Type, type LucideIcon } from 'lucide-vue-next'
+import { Blend, Box, Boxes, Calendar, Eye, Images, Star, Tag as TagIcon, Type, type LucideIcon } from 'lucide-vue-next'
 import { MODELS } from './assetMeta'
+import { LABEL_FILTER_OPTIONS } from './labels'
 
 /** Shared filter definitions for the search command palette + the applied-chip bar. */
 export type FilterKind = 'multi' | 'toggle' | 'date'
@@ -24,6 +25,16 @@ export const FILTERS: FilterDef[] = [
     options: ['Image', 'Video', 'Audio', '3D model'],
   },
   { key: 'favorited', label: 'Favorited', icon: Star, kind: 'toggle', group: 'attribute' },
+  // Color label — values are the color NAMES ("No label" + the palette). Rendered
+  // with a swatch dot wherever it appears (menus + chips).
+  {
+    key: 'label',
+    label: 'Label',
+    icon: Blend,
+    kind: 'multi',
+    group: 'attribute',
+    options: LABEL_FILTER_OPTIONS,
+  },
   // Shown only when "Show preview assets" is on (see each menu's filter list).
   { key: 'previews', label: 'Previews', icon: Eye, kind: 'toggle', group: 'attribute' },
   {
@@ -47,7 +58,9 @@ export const FILTERS: FilterDef[] = [
   {
     key: 'lora',
     label: 'LoRA model',
-    icon: Box,
+    // Distinct from Model type's single Box so the two are tellable apart when the
+    // filter menu shows values icon-only (category text hidden).
+    icon: Boxes,
     kind: 'multi',
     group: 'metadata',
     options: ['Detail Tweaker XL', 'Add More Details', 'Film Grain', 'Anime Lineart'],
@@ -67,7 +80,8 @@ export const FILTERS: FilterDef[] = [
 // `options` array here anyway. Sorts the static lists once at module load so
 // every consumer (dock filter menu + tab search palette) shows the same order.
 for (const f of FILTERS) {
-  if (f.options && f.key !== 'date' && f.key !== 'tag') {
+  // Label keeps its own order ("No label" + palette order), like date/tag.
+  if (f.options && f.key !== 'date' && f.key !== 'tag' && f.key !== 'label') {
     f.options.sort((a, b) => a.localeCompare(b))
   }
 }
@@ -78,7 +92,7 @@ export const filterByKey = (k: string) => FILTERS.find((x) => x.key === k)!
  *  (`date` only gets applied from the dock filter menu's presets — the gallery
  *  SearchBar still leaves Date as a stub — but it's a Set here so its chips +
  *  clear-all work the same as the others.) */
-export const MOCK_FILTER_KEYS = ['date', 'media', 'model', 'lora', 'workflow'] as const
+export const MOCK_FILTER_KEYS = ['date', 'media', 'label', 'model', 'lora', 'workflow'] as const
 
 /** Preset ranges for the Date filter (dock menu). */
 export const DATE_PRESETS = [

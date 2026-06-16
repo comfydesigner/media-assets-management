@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AssetCard from './AssetCard.vue'
+import { colorLabelById } from './labels'
 import ContextMenu from './ContextMenu.vue'
 import SelectionToolbar from './SelectionToolbar.vue'
 import type { Asset, GalleryLayout, SizeBreakpoint } from './types'
@@ -56,8 +57,15 @@ const selected = props.selected
 // instance. Placement is by mode (manage → below, browse → hover overlay); when
 // BOTH are hidden in the square grid we equalise the row gap with the column gap
 // (gap-y-1 == gap-x-1) for a clean, even image grid.
+// Display-only color label for a card → resolve the asset's label id to its
+// swatch color + name (undefined when unlabeled).
+const colorOf = (name: string) => colorLabelById(props.filters.assetColors[name])
+const colorDotFor = (name: string) => colorOf(name)?.dot
+const colorNameFor = (name: string) => colorOf(name)?.name
+
 const showName = computed(() => props.filters.viewOptions.value.showName)
 const showDetails = computed(() => props.filters.viewOptions.value.showDetails)
+const showLabels = computed(() => props.filters.viewOptions.value.showLabels)
 const infoHidden = computed(() => !showName.value && !showDetails.value)
 
 // Selection + context-menu interactions (plain / Cmd / Shift click, marquee,
@@ -79,6 +87,7 @@ const {
   false,
   () => emit('quick-look'),
   () => emit('show-details'), // "I" → toggle the details panel (same as the menu)
+  (n) => props.filters.toggleLabelDigit(n), // 1..5 → toggle the Nth color label
 )
 
 const drag = useAssetDrag()
@@ -267,7 +276,10 @@ defineExpose({ marqueePointerDown: onPointerDown })
         :browse="browse"
         :show-name="showName"
         :show-details="showDetails"
+        :show-labels="showLabels"
         :group-count="groupCounts[a.name] ?? 0"
+        :color-dot="colorDotFor(a.name)"
+        :color-name="colorNameFor(a.name)"
         :selected="selected.has(a.name)"
         @select="onCardClick(i, $event)"
         @contextmenu="onCardContextMenu(a.name, $event)"
@@ -294,7 +306,10 @@ defineExpose({ marqueePointerDown: onPointerDown })
             :browse="browse"
             :show-name="showName"
             :show-details="showDetails"
+        :show-labels="showLabels"
             :group-count="groupCounts[cell.asset.name] ?? 0"
+            :color-dot="colorDotFor(cell.asset.name)"
+            :color-name="colorNameFor(cell.asset.name)"
             :selected="selected.has(cell.asset.name)"
             @select="onCardClick(cell.index, $event)"
             @contextmenu="onCardContextMenu(cell.asset.name, $event)"
@@ -323,7 +338,10 @@ defineExpose({ marqueePointerDown: onPointerDown })
           :browse="browse"
           :show-name="showName"
           :show-details="showDetails"
+        :show-labels="showLabels"
           :group-count="groupCounts[cell.asset.name] ?? 0"
+          :color-dot="colorDotFor(cell.asset.name)"
+          :color-name="colorNameFor(cell.asset.name)"
           :selected="selected.has(cell.asset.name)"
           @select="onCardClick(cell.index, $event)"
           @contextmenu="onCardContextMenu(cell.asset.name, $event)"
@@ -355,7 +373,8 @@ defineExpose({ marqueePointerDown: onPointerDown })
   <Transition name="toolbar">
     <SelectionToolbar
       v-if="selected.size > 0"
-      :count="selected.size"
+      :count="filters.selectionCount.value"
+      :filters="filters"
       :center-x="toolbarCenterX"
       :favorited="selectionFavorited"
       @clear="selected.clear()"

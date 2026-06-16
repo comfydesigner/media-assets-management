@@ -5,7 +5,7 @@ import { Braces } from 'lucide-vue-next'
 /**
  * Variable-insertion picker for the Save Image node's `filename_prefix`
  * (Figma 2281-55278). Mirrors the TagSelector contract: the PARENT owns the
- * input + the `@`-trigger query, this renders the grouped list with **sticky
+ * input + the `%`-trigger query, this renders the grouped list with **sticky
  * section subheaders** and exposes `move`/`activateActive` for keyboard nav.
  */
 export type VariableItem = { label: string; token: string; sample: string }

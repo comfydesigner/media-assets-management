@@ -5,6 +5,7 @@ import IconTooltip from '@/components/ui/IconTooltip.vue'
 import ThreeDViewer from './ThreeDViewer.vue'
 import { placeholderBg } from './placeholder'
 import { mockSize, mockDate, mockDuration, mockFps, mockPolyCount, mockSampleRate, mockWaveform } from './assetMeta'
+import { useExperiments } from '@/composables/useExperiments'
 import type { useGalleryFilters } from '@/composables/useGalleryFilters'
 
 // macOS Finder "Quick Look" style mini preview. Opened with SPACE on a selection
@@ -15,6 +16,7 @@ import type { useGalleryFilters } from '@/composables/useGalleryFilters'
 // large preview + a horizontal "skim" metadata strip.
 const props = defineProps<{ filters: ReturnType<typeof useGalleryFilters> }>()
 const f = props.filters
+const experiments = useExperiments()
 
 const asset = computed(() => f.quickLookAsset.value)
 const created = computed(() => (asset.value ? mockDate(asset.value.name) : null))
@@ -295,6 +297,7 @@ onBeforeUnmount(() => {
           </button>
         </IconTooltip>
         <IconTooltip
+          v-if="experiments.favorites"
           :label="asset.favorite ? 'Remove from favorites' : 'Add to favorites'"
           side="bottom"
         >

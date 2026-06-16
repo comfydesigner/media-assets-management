@@ -93,23 +93,26 @@ const VARIABLE_GROUPS: VariableGroup[] = [
     ],
   },
 ]
-// The picker only filters AFTER an `@` (mention-style trigger): the active query
-// is the text following the LAST `@` as long as no whitespace has been typed
-// since. With no active `@`, the query is '' so the user types freely and the
-// picker shows everything (Figma flow — "free to type, unaffecting this picker").
+// The picker only filters AFTER a `%` (mention-style trigger): the active query
+// is the text following the LAST `%` as long as no whitespace has been typed
+// since. Tokens themselves are wrapped `%var%`, so a completed token contributes
+// an EVEN number of `%` — we only treat a `%` as an OPEN trigger when the total
+// `%` count is ODD (an unclosed opener). With no active trigger the query is ''
+// so the user types freely and the picker shows everything.
+const pctCount = (v: string) => (v.match(/%/g) || []).length
 const varQuery = computed(() => {
   const v = filenamePrefix.value
-  const at = v.lastIndexOf('@')
-  if (at < 0) return ''
+  if (pctCount(v) % 2 === 0) return '' // all `%` are paired (complete tokens)
+  const at = v.lastIndexOf('%')
   const after = v.slice(at + 1)
   return /\s/.test(after) ? '' : after
 })
-// Inserting a token CONSUMES the active `@query` (replaces `@wid` → `%width%`),
-// like a mention autocomplete; with no active `@` it just appends.
+// Inserting a token CONSUMES the active `%query` (replaces `%wid` → `%width%`),
+// like a mention autocomplete; with no open trigger it just appends.
 function insertVariable(token: string) {
   const v = filenamePrefix.value
-  const at = v.lastIndexOf('@')
-  if (at >= 0 && !/\s/.test(v.slice(at + 1))) {
+  const at = v.lastIndexOf('%')
+  if (pctCount(v) % 2 === 1 && at >= 0 && !/\s/.test(v.slice(at + 1))) {
     filenamePrefix.value = v.slice(0, at) + token
   } else {
     filenamePrefix.value += token
@@ -251,13 +254,13 @@ onBeforeUnmount(() => window.removeEventListener('pointerdown', onOutside, true)
             <input
               v-model="filenamePrefix"
               type="text"
-              placeholder="Type @ to add a variable.."
+              placeholder="Type % to add a variable.."
               class="h-8 w-full min-w-0 rounded-md bg-tertiary-background px-2.5 text-sm text-base-foreground placeholder:text-muted-foreground focus:outline-none"
               @pointerdown.stop
               @focus="open = 'variable'"
               @keydown="onVarKeydown"
             />
-            <!-- Variable picker: sticky subheaders + arrow-key nav + @-trigger filter -->
+            <!-- Variable picker: sticky subheaders + arrow-key nav + %-trigger filter -->
             <VariablePicker
               v-if="open === 'variable'"
               ref="varPicker"

@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Check, Copy, Plus, X } from 'lucide-vue-next'
 import TagSelector from './TagSelector.vue'
+import ColorLabelButton from './ColorLabelButton.vue'
 import { mockGeneration } from './assetMeta'
 import type { useGalleryFilters } from '@/composables/useGalleryFilters'
 
@@ -295,6 +296,13 @@ onBeforeUnmount(() => {
           <span class="text-sm leading-normal text-muted-foreground">{{ count }} assets selected</span>
         </div>
 
+        <!-- LABEL -->
+        <div class="h-px w-full bg-border-subtle" />
+        <div class="flex flex-col gap-2 p-4">
+          <span class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Label</span>
+          <ColorLabelButton :filters="f" variant="chip" placement="bottom" />
+        </div>
+
         <!-- TAGS -->
         <div class="h-px w-full bg-border-subtle" />
         <div class="flex flex-col gap-2 p-4">
@@ -422,7 +430,7 @@ onBeforeUnmount(() => {
         grow
         :query="tagQuery"
         :tags="f.tags"
-        :counts="f.tagCounts"
+        :counts="f.tagCounts.value"
         :state="f.tagSelectionState"
         @toggle="onToggle"
         @create="onCreate"

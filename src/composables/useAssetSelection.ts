@@ -26,6 +26,9 @@ export function useAssetSelection(
   onQuickLook?: () => void,
   /** Invoked by "I" when something is selected → toggle the details panel/popover. */
   onShowDetails?: () => void,
+  /** Invoked by digit keys 1..5 when something is selected → toggle the Nth color
+   *  label on the selection. */
+  onLabelDigit?: (n: number) => void,
 ) {
   const containerRef = ref<HTMLElement | null>(null)
   const drag = useAssetDrag()
@@ -217,25 +220,33 @@ export function useAssetSelection(
   }
 
   /* ── Context menu (right-click + the card's "more" button) ───────────────── */
-  const menu = ref<{ x: number; y: number; multiple: boolean } | null>(null)
+  // `name` tracks which card owns the open menu, so the "more" button can TOGGLE
+  // it (open → close → open) like our other menus, instead of reopening each click.
+  const menu = ref<{ x: number; y: number; multiple: boolean; name: string } | null>(null)
 
   // Inside a multi-selection → act on the whole selection; otherwise select just
   // this card and show the single-asset menu. `x`/`y` is the menu's anchor point.
   function openCardMenu(name: string, x: number, y: number) {
     if (selected.has(name) && selected.size > 1) {
-      menu.value = { x, y, multiple: true }
+      menu.value = { x, y, multiple: true, name }
     } else {
       selected.clear()
       selected.add(name)
-      menu.value = { x, y, multiple: false }
+      menu.value = { x, y, multiple: false, name }
     }
   }
   function onCardContextMenu(name: string, e: MouseEvent) {
     e.preventDefault()
     openCardMenu(name, e.clientX, e.clientY) // anchored at the cursor
   }
-  // The hover "more" button opens the SAME menu, anchored to the button.
+  // The hover "more" button TOGGLES the menu for its card (the menu's outside-
+  // handler ignores the trigger via [data-asset-menu-trigger], so the click here
+  // owns open/close). Clicking a different card's button re-anchors to it.
   function onCardMore(name: string, rect: DOMRect) {
+    if (menu.value?.name === name) {
+      menu.value = null
+      return
+    }
     openCardMenu(name, rect.left, rect.bottom + 4)
   }
   function closeMenu() {
@@ -285,6 +296,15 @@ export function useAssetSelection(
     if (e.key === 'i' || e.key === 'I') {
       e.preventDefault()
       onShowDetails?.() // → toggle the details panel/popover (context-menu "I")
+      return
+    }
+
+    // 1..6 → toggle the Nth color label on the selection (press again to clear).
+    // Skipped while the right-click menu is open (it owns its own keys). No
+    // modifiers, so Cmd/Ctrl shortcuts are unaffected.
+    if (!menu.value && !e.metaKey && !e.ctrlKey && !e.altKey && e.key >= '1' && e.key <= '6') {
+      e.preventDefault()
+      onLabelDigit?.(Number(e.key))
       return
     }
 

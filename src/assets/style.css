@@ -175,6 +175,13 @@ textarea,
   user-select: text;
 }
 
+/* Clearly visible text selection (the default is too faint on the dark UI) — used
+   most when a field's text is pre-selected, e.g. inline tag rename. */
+::selection {
+  background: color-mix(in srgb, var(--azure-600) 45%, transparent);
+  color: var(--base-foreground);
+}
+
 /* ──────────────────────────────────────────────────────────────────────────
    Scrollbars — ONE custom style everywhere a scroll region appears. Replaces
    both the chunkier UA default (e.g. the dock details popover) and the drifting

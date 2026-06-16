@@ -4,11 +4,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { type DateRange } from 'reka-ui'
 import KeybindBadge from './KeybindBadge.vue'
 import RangeCalendar from '@/components/ui/RangeCalendar.vue'
+import { colorLabelByName } from './labels'
 import { FILTERS, filterByKey, type FilterDef } from './filters'
+import { useExperiments } from '@/composables/useExperiments'
 import type { useGalleryFilters } from '@/composables/useGalleryFilters'
 
 const props = defineProps<{ filters: ReturnType<typeof useGalleryFilters> }>()
 const f = props.filters
+const experiments = useExperiments()
 
 // Applied filter state lives in the composable (shared with the chip bar):
 //   f.selectedTags  → Tag (shared with the sidebar)
@@ -43,6 +46,8 @@ const filterRecents: Record<string, string[]> = {
 
 function optionsFor(key: string): string[] {
   if (key === 'tag') return f.tags
+  // Labels are renameable → read the live names, not the static def options.
+  if (key === 'label') return f.labelFilterOptions.value
   return filterByKey(key).options ?? []
 }
 /** Single-select-style click: commit the value as a chip (toggle in/out). */
@@ -80,12 +85,20 @@ function appliedCount(def: FilterDef): number {
 }
 // The Previews filter only appears while "Show preview assets" is on.
 const visibleFilters = computed(() =>
-  FILTERS.filter((d) => d.key !== 'previews' || f.viewOptions.value.showPreviews),
+  FILTERS.filter(
+    (d) =>
+      (d.key !== 'previews' || f.viewOptions.value.showPreviews) &&
+      (d.key !== 'favorited' || experiments.favorites),
+  ),
 )
 /** Whether a specific base-level filter value is currently applied (→ checkmark). */
 function isApplied(key: string, value: string): boolean {
   if (key === 'tag') return f.selectedTags.has(value)
   return f.appliedFilters[key]?.has(value) ?? false
+}
+// Color swatch for a Label filter value ('' = "No label" → ring); null otherwise.
+function labelDot(key: string, value: string): string | null {
+  return key === 'label' ? (colorLabelByName(value)?.dot ?? '') : null
 }
 
 /* ── Panel state ─────────────────────────────────────────────────────────── */
@@ -564,7 +577,14 @@ watch([query, subQuery, drill, filtersVisible], () => (active.value = 0))
               @mousemove="active = navIndexOf(i)"
               @click="activateRow(row)"
             >
+              <span
+                v-if="labelDot(row.key, row.value) !== null"
+                class="size-3.5 shrink-0 rounded-full"
+                :class="labelDot(row.key, row.value) ? '' : 'border border-border-default'"
+                :style="labelDot(row.key, row.value) ? { backgroundColor: labelDot(row.key, row.value)! } : {}"
+              />
               <component
+                v-else
                 :is="filterByKey(row.key).icon"
                 class="size-4 shrink-0 text-muted-foreground"
                 :stroke-width="1.5"
@@ -603,6 +623,12 @@ watch([query, subQuery, drill, filtersVisible], () => (active.value = 0))
                 v-if="row.t === 'filterRecent'"
                 class="size-4 shrink-0 text-muted-foreground"
                 :stroke-width="1.5"
+              />
+              <span
+                v-else-if="labelDot(row.key, row.value) !== null"
+                class="size-3.5 shrink-0 rounded-full"
+                :class="labelDot(row.key, row.value) ? '' : 'border border-border-default'"
+                :style="labelDot(row.key, row.value) ? { backgroundColor: labelDot(row.key, row.value)! } : {}"
               />
               <component
                 v-else

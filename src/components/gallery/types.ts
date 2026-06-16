@@ -26,6 +26,8 @@ export interface ViewOptions {
   showName: boolean
   /** Show the asset details/meta (format · dimensions · size). Same placement. */
   showDetails: boolean
+  /** Show the color label line (under the details · in the masonry hover overlay). */
+  showLabels: boolean
 }
 
 /**

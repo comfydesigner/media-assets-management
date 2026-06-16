@@ -240,6 +240,14 @@ const triggerClass = computed(() =>
               Show file details
             </MenuItem>
           </template>
+          <!-- Color label line — toggleable in every view (incl. list). -->
+          <MenuItem
+            :checked="viewOptions.showLabels"
+            :reserve-trailing="true"
+            @select="toggle('showLabels')"
+          >
+            Show labels
+          </MenuItem>
         </Menu>
       </PopoverContent>
     </PopoverPortal>
