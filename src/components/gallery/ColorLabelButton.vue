@@ -124,7 +124,7 @@ onBeforeUnmount(() => {
     <button
       v-else-if="variant === 'chip'"
       type="button"
-      class="flex h-6 w-fit items-center gap-1.5 rounded-full bg-secondary-background px-2.5 text-sm leading-none transition-colors hover:bg-button-hovered focus:outline-none"
+      class="flex h-6 w-fit items-center gap-1.5 rounded-full bg-tertiary-background px-2.5 text-sm leading-none transition-colors hover:bg-button-hovered focus:outline-none"
       aria-label="Label"
       :aria-expanded="open"
       @click="open = !open"
@@ -146,7 +146,7 @@ onBeforeUnmount(() => {
     <button
       v-else
       type="button"
-      class="flex h-10 w-full items-center gap-2 rounded-lg bg-secondary-background px-3 text-left transition-colors hover:bg-button-hovered focus:outline-none"
+      class="flex h-10 w-full items-center gap-2 rounded-lg bg-tertiary-background px-3 text-left transition-colors hover:bg-button-hovered focus:outline-none"
       aria-label="Label"
       :aria-expanded="open"
       @click="open = !open"

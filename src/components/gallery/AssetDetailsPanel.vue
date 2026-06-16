@@ -361,7 +361,7 @@ function onMoreAction(id: string, target?: string) {
               <span
                 v-for="t in chips"
                 :key="t"
-                class="flex h-6 items-center gap-1 rounded-full bg-button-hovered px-2 text-sm leading-normal text-base-foreground"
+                class="flex h-6 items-center gap-1 rounded-full bg-tertiary-background px-2 text-sm leading-normal text-base-foreground"
               >
                 {{ t }}
                 <button
