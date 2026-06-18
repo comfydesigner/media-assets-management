@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Plus, Settings2 } from 'lucide-vue-next'
+import { Settings2 } from 'lucide-vue-next'
 import { PopoverRoot, PopoverAnchor, PopoverPortal, PopoverContent } from 'reka-ui'
 import { ref } from 'vue'
 import Menu from '@/components/ui/Menu.vue'
@@ -10,20 +10,15 @@ export type TagSort = 'custom' | 'alpha'
 
 defineProps<{ mode: TagSort }>()
 const emit = defineEmits<{
-  add: []
   select: [mode: TagSort]
 }>()
 
-// Combined "tag options" menu: Add tags + sort mode, behind a single button.
+// "Tag options" menu: sort mode only. (Tags are created from an asset's tag input,
+// not here — the empty-tag-first flow wasn't worth a menu entry.)
 const open = ref(false)
 const triggerRef = ref<HTMLElement | null>(null)
-// Add tags starts the inline add-tag input in the panel, so the menu must get out
-// of the way → close. Sort is a quick toggle (like the Views menu) — leave the menu
-// OPEN so several can be flipped without reopening it each time.
-function addTags() {
-  open.value = false
-  emit('add')
-}
+// Sort is a quick toggle (like the Views menu) — leave the menu open so it can be
+// flipped without reopening each time.
 function select(mode: TagSort) {
   emit('select', mode)
 }
@@ -50,20 +45,6 @@ function select(mode: TagSort) {
     <PopoverPortal>
       <PopoverContent align="start" :side-offset="4" class="z-50 w-64 outline-none">
         <Menu>
-          <!-- Add tags (with trailing +) -->
-          <button
-            type="button"
-            class="flex h-8 min-h-6 w-full shrink-0 items-center gap-2 rounded-sm p-2 text-left hover:bg-secondary-background focus:outline-none"
-            @click="addTags"
-          >
-            <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">
-              Add tags
-            </span>
-            <Plus class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
-          </button>
-
-          <div class="h-px w-full shrink-0 bg-border-subtle" />
-
           <MenuItem
             :checked="mode === 'custom'"
             :reserve-trailing="true"

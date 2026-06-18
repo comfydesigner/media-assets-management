@@ -299,10 +299,10 @@ export function useAssetSelection(
       return
     }
 
-    // 1..6 → toggle the Nth color label on the selection (press again to clear).
+    // 1..9 → toggle the Nth color label on the selection (press again to clear).
     // Skipped while the right-click menu is open (it owns its own keys). No
     // modifiers, so Cmd/Ctrl shortcuts are unaffected.
-    if (!menu.value && !e.metaKey && !e.ctrlKey && !e.altKey && e.key >= '1' && e.key <= '6') {
+    if (!menu.value && !e.metaKey && !e.ctrlKey && !e.altKey && e.key >= '1' && e.key <= '9') {
       e.preventDefault()
       onLabelDigit?.(Number(e.key))
       return

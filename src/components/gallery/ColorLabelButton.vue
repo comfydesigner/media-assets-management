@@ -31,7 +31,11 @@ const popoverPos = computed(() =>
 )
 
 const open = ref(false)
-const colorRows = [{ id: null as string | null, name: 'No label', dot: '' }, ...COLOR_LABELS]
+// Mirrors the sidebar's label order (custom / alpha / color).
+const colorRows = computed(() => [
+  { id: null as string | null, name: 'No label', dot: '' },
+  ...f.displayedLabels.value,
+])
 // The single color shared by EVERY selected asset (drives the button swatch).
 const sharedColor = computed(() => COLOR_LABELS.find((c) => f.colorSelectionState(c.id) === 'all'))
 // Mixed: no single shared color, but at least one selected asset IS labeled — i.e.
@@ -57,22 +61,22 @@ function pick(id: string | null) {
 const active = ref(0)
 function syncActiveToCurrent() {
   const id = sharedColor.value?.id ?? null
-  active.value = Math.max(0, colorRows.findIndex((c) => c.id === id))
+  active.value = Math.max(0, colorRows.value.findIndex((c) => c.id === id))
 }
 function onKey(e: KeyboardEvent) {
   if (!open.value) return
   if (e.key === 'ArrowDown') {
     e.preventDefault()
     e.stopPropagation()
-    active.value = (active.value + 1) % colorRows.length
+    active.value = (active.value + 1) % colorRows.value.length
   } else if (e.key === 'ArrowUp') {
     e.preventDefault()
     e.stopPropagation()
-    active.value = (active.value - 1 + colorRows.length) % colorRows.length
+    active.value = (active.value - 1 + colorRows.value.length) % colorRows.value.length
   } else if (e.key === 'Enter') {
     e.preventDefault()
     e.stopPropagation()
-    pick(colorRows[active.value]!.id)
+    pick(colorRows.value[active.value]!.id)
   } else if (e.key === 'Escape') {
     e.preventDefault()
     e.stopPropagation()
@@ -146,7 +150,7 @@ onBeforeUnmount(() => {
     <button
       v-else
       type="button"
-      class="flex h-10 w-full items-center gap-2 rounded-lg bg-tertiary-background px-3 text-left transition-colors hover:bg-button-hovered focus:outline-none"
+      class="flex h-10 w-full items-center gap-2 rounded-lg bg-secondary-background px-3 text-left transition-colors hover:bg-button-hovered focus:outline-none"
       aria-label="Label"
       :aria-expanded="open"
       @click="open = !open"

@@ -1,22 +1,24 @@
 <script setup lang="ts">
 import {
+  Blend,
   CircleHelp,
   Folder,
   Star,
-  Blend,
   Tag as TagIcon,
   Upload,
   X,
 } from 'lucide-vue-next'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NavItem from './NavItem.vue'
+import LabelSwatchGrid from './LabelSwatchGrid.vue'
 import { useExperiments } from '@/composables/useExperiments'
 import ImageAiEditIcon from '@/components/icons/ImageAiEditIcon.vue'
 import TagContextMenu from './TagContextMenu.vue'
 import TagMenu, { type TagSort } from './TagMenu.vue'
+import LabelMenu, { type LabelSort } from './LabelMenu.vue'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import { MAX_TAG_LENGTH, type Category } from '@/components/gallery/types'
-import type { ColorLabel } from '@/components/gallery/labels'
+import { LABEL_SWATCHES, type ColorLabel } from '@/components/gallery/labels'
 
 const props = defineProps<{
   activeCategory: Category
@@ -24,8 +26,10 @@ const props = defineProps<{
   tags: string[]
   tagCounts: Record<string, number>
   sortMode: TagSort
-  /** Fixed color-label palette (renameable; no add/delete). */
+  /** Color-label list (already sorted per labelSort) — renameable, recolorable,
+   *  reorderable, add/delete. */
   labels: ColorLabel[]
+  labelSort: LabelSort
   /** Applied label filter — the sidebar Labels selection (label NAMES). */
   selectedLabels: ReadonlySet<string>
   labelCounts: Record<string, number>
@@ -33,7 +37,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   'select-category': [value: Category]
   'select-tag': [tag: string, event: MouseEvent]
-  'add-tag': [name: string]
   'rename-tag': [oldName: string, newName: string]
   'delete-tag': [name: string]
   'delete-selected-tags': []
@@ -41,6 +44,11 @@ const emit = defineEmits<{
   'set-sort': [mode: TagSort]
   'select-label': [name: string, event: MouseEvent]
   'rename-label': [id: string, newName: string]
+  'add-label': [name: string, dot: string]
+  'recolor-label': [id: string, dot: string]
+  'delete-label': [id: string]
+  'move-label': [from: number, to: number]
+  'set-label-sort': [mode: LabelSort]
 }>()
 
 const experiments = useExperiments()
@@ -56,30 +64,13 @@ const topNav = computed<{ label: string; icon: any; key: Category }[]>(() => [
   { label: 'Uploaded', icon: Upload, key: 'imported' },
 ])
 
-/* Add-tag input */
-const adding = ref(false)
-const newTag = ref('')
-const inputRef = ref<HTMLInputElement | null>(null)
-const addRowRef = ref<HTMLElement | null>(null)
 const scrollRef = ref<HTMLElement | null>(null)
-
-// Cancel the "New tag" field when the user interacts anywhere outside it
-// (a tag, a nav item, an asset, …). Listener is attached only while open, so
-// the opening click on + doesn't immediately dismiss it.
-function onAddOutside(e: PointerEvent) {
-  if (addRowRef.value && !addRowRef.value.contains(e.target as Node)) cancel()
-}
-watch(adding, (open) => {
-  if (open) window.addEventListener('pointerdown', onAddOutside, true)
-  else window.removeEventListener('pointerdown', onAddOutside, true)
-})
 
 /**
  * Whether the tag list overflows. When it does, the scroll container is nudged
  * 6px into the right gutter (-mr-1.5) so the 6px scrollbar sits beside the rows
- * instead of shrinking them — keeping the row right edge aligned with the +
- * button in BOTH states. (scrollbar-gutter can't be used: it reserves the UA
- * default width, not the custom 6px.)
+ * instead of shrinking them — keeping the row right edge aligned in BOTH states.
+ * (scrollbar-gutter can't be used: it reserves the UA default width, not 6px.)
  */
 const isOverflowing = ref(false)
 let ro: ResizeObserver | null = null
@@ -94,28 +85,12 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   ro?.disconnect()
-  window.removeEventListener('pointerdown', onAddOutside, true)
   window.removeEventListener('pointerdown', onRenameOutside, true)
   window.removeEventListener('pointerdown', onLabelRenameOutside, true)
+  window.removeEventListener('pointerdown', onLabelAddOutside, true)
+  window.removeEventListener('pointerdown', onSwatchOutside, true)
 })
-watch([() => props.tags.length, adding], () => nextTick(updateOverflow))
-
-async function startAdding() {
-  adding.value = true
-  await nextTick()
-  scrollRef.value?.scrollTo({ top: 0 })
-  inputRef.value?.focus()
-}
-function commit() {
-  const name = newTag.value.trim()
-  if (name && name.length <= MAX_TAG_LENGTH) emit('add-tag', name)
-  newTag.value = '' // keep the field open so several tags can be added in a row
-  inputRef.value?.focus()
-}
-function cancel() {
-  adding.value = false
-  newTag.value = ''
-}
+watch(() => props.tags.length, () => nextTick(updateOverflow))
 
 /* Right-click tag → rename / delete (single) or delete-selected (multi) */
 const tagMenu = ref<{ x: number; y: number; tag: string; multiple: boolean } | null>(null)
@@ -210,8 +185,8 @@ function onDragEnd() {
   dragOver.value = null
 }
 
-/* ── Labels (fixed palette: renameable, no add / no delete) ───────────────────
- * Mirrors the tag rename flow but keyed by the label's stable id. */
+/* ── Labels (user-managed: rename · recolor · reorder · add · delete) ──────────
+ * Mirrors the tag flows but keyed by the label's stable id, plus a color. */
 const labelMenu = ref<{ x: number; y: number; id: string } | null>(null)
 const renamingLabel = ref<string | null>(null) // label id
 const renameLabelValue = ref('')
@@ -253,6 +228,114 @@ watch(renamingLabel, (val) => {
   if (val) window.addEventListener('pointerdown', onLabelRenameOutside, true)
   else window.removeEventListener('pointerdown', onLabelRenameOutside, true)
 })
+
+/* Add label — inline row with a color (swatch) + name. */
+const addingLabel = ref(false)
+const newLabelName = ref('')
+const newLabelDot = ref(LABEL_SWATCHES[0]!)
+const labelAddRowRef = ref<HTMLElement | null>(null)
+const newLabelInputRef = ref<HTMLInputElement | null>(null)
+// Default the new color to the first swatch not already used (cycles back if all used).
+function firstUnusedSwatch() {
+  const used = new Set(props.labels.map((l) => l.dot))
+  return LABEL_SWATCHES.find((s) => !used.has(s)) ?? LABEL_SWATCHES[0]!
+}
+async function startAddingLabel() {
+  addingLabel.value = true
+  newLabelName.value = ''
+  newLabelDot.value = firstUnusedSwatch()
+  await nextTick()
+  newLabelInputRef.value?.focus()
+}
+function commitAddLabel() {
+  const name = newLabelName.value.trim()
+  if (name && name.length <= MAX_TAG_LENGTH) {
+    emit('add-label', name, newLabelDot.value)
+    newLabelName.value = '' // keep open to add several; advance the default color
+    newLabelDot.value = firstUnusedSwatch()
+    newLabelInputRef.value?.focus()
+  }
+}
+function cancelAddLabel() {
+  addingLabel.value = false
+  newLabelName.value = ''
+}
+function onLabelAddOutside(e: PointerEvent) {
+  const inSwatch = swatchPicker.value && (e.target as HTMLElement).closest('[data-swatch-popover]')
+  if (labelAddRowRef.value && !labelAddRowRef.value.contains(e.target as Node) && !inSwatch)
+    cancelAddLabel()
+}
+watch(addingLabel, (open) => {
+  if (open) window.addEventListener('pointerdown', onLabelAddOutside, true)
+  else window.removeEventListener('pointerdown', onLabelAddOutside, true)
+})
+
+/* Swatch picker popover — shared by the add row's color button and "Change color". */
+const swatchPicker = ref<{ x: number; y: number; target: 'new' | string; current: string } | null>(
+  null,
+)
+function openSwatchForNew(e: MouseEvent) {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  swatchPicker.value = { x: r.left, y: r.bottom + 4, target: 'new', current: newLabelDot.value }
+}
+function startRecolorLabel() {
+  const m = labelMenu.value
+  labelMenu.value = null
+  if (!m) return
+  const label = props.labels.find((l) => l.id === m.id)
+  swatchPicker.value = { x: m.x, y: m.y, target: m.id, current: label?.dot ?? '' }
+}
+function pickSwatch(dot: string) {
+  const p = swatchPicker.value
+  if (!p) return
+  if (p.target === 'new') newLabelDot.value = dot
+  else emit('recolor-label', p.target, dot)
+  swatchPicker.value = null
+}
+function onSwatchOutside(e: PointerEvent) {
+  const t = e.target as HTMLElement
+  if (!t.closest('[data-swatch-popover]') && !t.closest('[data-swatch-trigger]'))
+    swatchPicker.value = null
+}
+watch(swatchPicker, (v) => {
+  if (v) window.addEventListener('pointerdown', onSwatchOutside, true)
+  else window.removeEventListener('pointerdown', onSwatchOutside, true)
+})
+
+/* Delete label (destructive: clears the label off its assets) → confirm. */
+const labelDelete = ref<{ id: string; name: string; count: number } | null>(null)
+function onDeleteLabel() {
+  const id = labelMenu.value?.id
+  labelMenu.value = null
+  const label = props.labels.find((l) => l.id === id)
+  if (label) labelDelete.value = { id: label.id, name: label.name, count: props.labelCounts[label.name] ?? 0 }
+}
+function confirmLabelDelete() {
+  const d = labelDelete.value
+  if (!d) return
+  emit('delete-label', d.id)
+  labelDelete.value = null
+}
+
+/* Drag-to-reorder labels (same pattern as tags). */
+const labelDragFrom = ref<number | null>(null)
+const labelDragOver = ref<number | null>(null)
+function onLabelDragStart(i: number, e: DragEvent) {
+  labelDragFrom.value = i
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+}
+function onLabelDragOver(i: number) {
+  if (labelDragFrom.value !== null) labelDragOver.value = i
+}
+function onLabelDrop(i: number) {
+  if (labelDragFrom.value !== null) emit('move-label', labelDragFrom.value, i)
+  labelDragFrom.value = null
+  labelDragOver.value = null
+}
+function onLabelDragEnd() {
+  labelDragFrom.value = null
+  labelDragOver.value = null
+}
 </script>
 
 <template>
@@ -288,11 +371,7 @@ watch(renamingLabel, (val) => {
             <TagIcon class="size-4 shrink-0" :stroke-width="1.5" />
             <span class="text-sm leading-normal text-base-foreground">Tags</span>
           </div>
-          <TagMenu
-            :mode="sortMode"
-            @add="startAdding"
-            @select="emit('set-sort', $event)"
-          />
+          <TagMenu :mode="sortMode" @select="emit('set-sort', $event)" />
         </div>
 
         <!--
@@ -307,33 +386,6 @@ watch(renamingLabel, (val) => {
           class="flex min-h-0 flex-1 flex-col overflow-y-auto"
           :class="isOverflowing ? '-mr-1.5' : ''"
         >
-          <!-- Add-tag input (aligned with the indented tag labels) -->
-          <div
-            v-if="adding"
-            ref="addRowRef"
-            class="flex h-10 min-h-10 shrink-0 items-center gap-2 rounded-lg bg-tertiary-background pl-10 pr-4"
-          >
-            <input
-              ref="inputRef"
-              v-model="newTag"
-              type="text"
-              placeholder="New tag"
-              :maxlength="MAX_TAG_LENGTH"
-              class="min-w-0 flex-1 bg-transparent text-sm leading-normal text-base-foreground placeholder:text-muted-foreground focus:outline-none"
-              @keydown.stop
-              @keydown.enter="commit"
-              @keydown.esc="cancel"
-            />
-            <button
-              type="button"
-              class="flex size-5 shrink-0 items-center justify-center text-muted-foreground hover:text-base-foreground"
-              aria-label="Cancel adding tag"
-              @click="cancel"
-            >
-              <X class="size-4" :stroke-width="1.5" />
-            </button>
-          </div>
-
           <div
             v-for="(tag, i) in tags"
             :key="tag"
@@ -381,16 +433,73 @@ watch(renamingLabel, (val) => {
         </div>
       </div>
 
-      <!-- Labels — a fixed color palette that doubles as a filter facet (like
-           Tags). Renameable (the definable legend); can't be added to or deleted.
-           Shares the remaining height equally with Tags (both flex-1). -->
+      <!-- Labels — a user-managed color palette that doubles as a filter facet
+           (like Tags): add, rename, recolor, reorder (drag), delete. Shares the
+           remaining height equally with Tags (both flex-1). -->
       <div class="flex min-h-0 flex-1 flex-col">
-        <div class="flex h-10 shrink-0 items-center gap-2 px-4">
-          <Blend class="size-4 shrink-0" :stroke-width="1.5" />
-          <span class="text-sm leading-normal text-base-foreground">Labels</span>
+        <div class="flex items-center">
+          <div class="flex h-10 flex-1 items-center gap-2 px-4">
+            <Blend class="size-4 shrink-0" :stroke-width="1.5" />
+            <span class="text-sm leading-normal text-base-foreground">Labels</span>
+          </div>
+          <LabelMenu
+            :mode="labelSort"
+            @add="startAddingLabel"
+            @select="emit('set-label-sort', $event)"
+          />
         </div>
         <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          <template v-for="label in labels" :key="label.id">
+          <!-- Add-label row: a color swatch (opens the picker) + a name input. -->
+          <div
+            v-if="addingLabel"
+            ref="labelAddRowRef"
+            class="relative flex h-10 min-h-10 shrink-0 items-center rounded-lg bg-tertiary-background pl-10 pr-4 ring-1 ring-inset ring-azure-600"
+          >
+            <button
+              data-swatch-trigger
+              type="button"
+              class="absolute left-4 top-1/2 size-3.5 -translate-y-1/2 rounded-full ring-1 ring-inset ring-white/30"
+              :style="{ backgroundColor: newLabelDot }"
+              aria-label="Pick color"
+              @click.stop="openSwatchForNew"
+            />
+            <input
+              ref="newLabelInputRef"
+              v-model="newLabelName"
+              type="text"
+              placeholder="New label"
+              :maxlength="MAX_TAG_LENGTH"
+              class="min-w-0 flex-1 bg-transparent text-sm leading-normal text-base-foreground placeholder:text-muted-foreground focus:outline-none"
+              @keydown.stop
+              @keydown.enter="commitAddLabel"
+              @keydown.esc="cancelAddLabel"
+            />
+            <button
+              type="button"
+              class="flex size-5 shrink-0 items-center justify-center text-muted-foreground hover:text-base-foreground"
+              aria-label="Cancel adding label"
+              @click="cancelAddLabel"
+            >
+              <X class="size-4" :stroke-width="1.5" />
+            </button>
+          </div>
+
+          <div
+            v-for="(label, i) in labels"
+            :key="label.id"
+            :draggable="labelSort === 'custom' && renamingLabel !== label.id"
+            class="shrink-0 rounded-lg border-t-2 transition-colors"
+            :class="[
+              labelDragOver === i && labelDragFrom !== null && labelDragFrom !== i
+                ? 'border-azure-600'
+                : 'border-transparent',
+              labelDragFrom === i && 'opacity-50',
+            ]"
+            @dragstart="onLabelDragStart(i, $event)"
+            @dragover.prevent="onLabelDragOver(i)"
+            @drop="onLabelDrop(i)"
+            @dragend="onLabelDragEnd"
+          >
             <!-- Inline rename (azure ring + pre-selected text), same affordance as
                  tag rename. The dot stays so you keep the color while retyping. -->
             <div
@@ -424,7 +533,7 @@ watch(renamingLabel, (val) => {
               @dblclick="beginRenameLabel(label)"
               @contextmenu="onLabelContextMenu(label, $event)"
             />
-          </template>
+          </div>
         </div>
       </div>
 
@@ -445,17 +554,28 @@ watch(renamingLabel, (val) => {
         @delete-selected="onDeleteSelectedTags"
         @close="tagMenu = null"
       />
-      <!-- Labels are rename-only (no delete). -->
+      <!-- Labels: Rename · Change color · Delete. -->
       <TagContextMenu
         v-if="labelMenu"
         :x="labelMenu.x"
         :y="labelMenu.y"
         :multiple="false"
         noun="label"
-        rename-only
+        recolor
         @rename="startRenameLabel"
+        @recolor="startRecolorLabel"
+        @delete="onDeleteLabel"
         @close="labelMenu = null"
       />
+      <!-- Swatch picker (add row's color button + "Change color"). -->
+      <div
+        v-if="swatchPicker"
+        data-swatch-popover
+        class="fixed z-50 rounded-lg border border-border-default bg-base-background shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)]"
+        :style="{ left: `${swatchPicker.x}px`, top: `${swatchPicker.y}px` }"
+      >
+        <LabelSwatchGrid :current="swatchPicker.current" @select="pickSwatch" />
+      </div>
     </Teleport>
 
     <ConfirmDialog
@@ -474,6 +594,16 @@ watch(renamingLabel, (val) => {
       confirm-label="Delete"
       @update:open="(v: boolean) => { if (!v) tagDelete = null }"
       @confirm="confirmTagDelete"
+    />
+
+    <ConfirmDialog
+      :open="!!labelDelete"
+      :title="`Delete label “${labelDelete?.name}”?`"
+      :description="`“${labelDelete?.name}” will be removed from ${labelDelete?.count} ${labelDelete?.count === 1 ? 'asset' : 'assets'}. This can't be undone.`"
+      destructive
+      confirm-label="Delete"
+      @update:open="(v: boolean) => { if (!v) labelDelete = null }"
+      @confirm="confirmLabelDelete"
     />
   </aside>
 </template>

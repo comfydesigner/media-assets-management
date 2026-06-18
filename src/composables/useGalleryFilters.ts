@@ -21,7 +21,7 @@ import {
   type ViewOptions,
 } from '@/components/gallery/types'
 import { MOCK_FILTER_KEYS } from '@/components/gallery/filters'
-import { COLOR_LABELS, LABEL_NONE, colorLabelById } from '@/components/gallery/labels'
+import { COLOR_LABELS, LABEL_NONE, LABEL_SWATCHES, colorLabelById, newLabelId } from '@/components/gallery/labels'
 import { useExperiments } from '@/composables/useExperiments'
 
 /** Maps an asset's `mediaType` to the "Media type" filter option label. */
@@ -319,7 +319,8 @@ function createGalleryFilters() {
    *  Pressing the same digit again (when the whole selection already has it)
    *  clears it → "No label". Mirrors the context-menu Label submenu order. */
   function toggleLabelDigit(n: number) {
-    const label = COLOR_LABELS[n - 1]
+    // Match the sidebar/menu order so the digit lines up with the Nth label shown.
+    const label = displayedLabels.value[n - 1]
     if (!label || selectedAssets.size === 0) return
     setColorForSelection(colorSelectionState(label.id) === 'all' ? null : label.id)
   }
@@ -526,6 +527,25 @@ function createGalleryFilters() {
     }
     return out
   })
+  // Sidebar label order: 'custom' (manual drag order) · 'alpha' (A→Z) · 'color'
+  // (grouped by the palette order, then A→Z within a color). Non-destructive, like
+  // tag sort — only 'custom' reflects/persists the dragged order.
+  const labelSort = ref<'custom' | 'alpha' | 'color'>('custom')
+  function setLabelSort(mode: 'custom' | 'alpha' | 'color') {
+    labelSort.value = mode
+  }
+  const displayedLabels = computed(() => {
+    if (labelSort.value === 'alpha')
+      return [...COLOR_LABELS].sort((a, b) => a.name.localeCompare(b.name))
+    if (labelSort.value === 'color')
+      return [...COLOR_LABELS].sort(
+        (a, b) =>
+          LABEL_SWATCHES.indexOf(a.dot) - LABEL_SWATCHES.indexOf(b.dot) ||
+          a.name.localeCompare(b.name),
+      )
+    return COLOR_LABELS
+  })
+
   const labelAnchor = ref<string | null>(null)
   function selectLabel(name: string, event: MouseEvent) {
     const order = labelNames.value
@@ -573,6 +593,53 @@ function createGalleryFilters() {
       bumpFilters()
     }
     if (labelAnchor.value === from) labelAnchor.value = to
+  }
+  /** Add a label with a chosen color (swatch). Names stay unique (filter key). */
+  function addLabel(name: string, dot: string) {
+    const t = name.trim()
+    if (!t || COLOR_LABELS.some((c) => c.name === t)) return
+    // New label appears at the top, right under the add row (mirrors tag add).
+    COLOR_LABELS.unshift({ id: newLabelId(), name: t, dot })
+  }
+  /** Recolor a label (swatch picker). id/name unchanged. */
+  function recolorLabel(id: string, dot: string) {
+    const c = COLOR_LABELS.find((x) => x.id === id)
+    if (c) c.dot = dot
+  }
+  /** Context-menu "Add '…' as a label" flow: create a new label with a chosen
+   *  color (or reuse one that already has the name) AND apply it to the
+   *  selection. Mirrors createTagForSelection. Names stay globally unique. */
+  function createLabelForSelection(name: string, dot: string) {
+    const t = name.trim()
+    if (!t) return
+    let label = COLOR_LABELS.find((c) => c.name === t)
+    if (!label) {
+      label = { id: newLabelId(), name: t, dot }
+      COLOR_LABELS.unshift(label)
+    }
+    setColorForSelection(label.id)
+  }
+  /** Delete a label: drop it from the palette, clear it off every asset, and
+   *  remove it from any active filter. */
+  function deleteLabel(id: string) {
+    const i = COLOR_LABELS.findIndex((c) => c.id === id)
+    if (i < 0) return
+    const removed = COLOR_LABELS[i]!
+    for (const a of assets) if (assetColors[a.name] === id) delete assetColors[a.name]
+    const set = appliedFilters['label']!
+    if (set.has(removed.name)) {
+      set.delete(removed.name)
+      bumpFilters()
+    }
+    if (labelAnchor.value === removed.name) labelAnchor.value = null
+    COLOR_LABELS.splice(i, 1)
+  }
+  /** Drag-to-reorder a label: move the item at `from` to land at index `to`. */
+  function moveLabel(from: number, to: number) {
+    if (from === to || from < 0 || to < 0 || from >= COLOR_LABELS.length || to >= COLOR_LABELS.length)
+      return
+    const [item] = COLOR_LABELS.splice(from, 1)
+    COLOR_LABELS.splice(to, 0, item!)
   }
 
   /** Favorited is a single toggle, not a value list. */
@@ -950,13 +1017,21 @@ function createGalleryFilters() {
     assetColors,
     colorSelectionState,
     setColorForSelection,
+    createLabelForSelection,
     toggleLabelDigit,
     labelFilterOptions,
     colorLabels: COLOR_LABELS,
+    displayedLabels,
+    labelSort,
+    setLabelSort,
     selectedLabels,
     labelCounts,
     selectLabel,
     renameLabel,
+    addLabel,
+    recolorLabel,
+    deleteLabel,
+    moveLabel,
     renameAsset,
     // inspect lightbox
     inspectOpen,

@@ -171,9 +171,10 @@ function onMoreAction(id: string, target?: string) {
       <!-- Lightbox: re-generate (filled) + panel toggle. Otherwise: close (X). -->
       <div v-if="lightbox" class="flex items-center gap-2">
         <IconTooltip label="Re-generate in app mode" side="bottom">
+          <!-- Inverted (white) so the primary "open in app" action stands out. -->
           <button
             type="button"
-            class="flex size-10 items-center justify-center rounded-lg bg-secondary-background text-base-foreground transition-colors hover:bg-button-hovered"
+            class="flex size-10 items-center justify-center rounded-lg bg-base-foreground text-base-background transition-colors hover:bg-base-foreground/90"
             aria-label="Re-generate in app mode"
           >
             <Sparkles class="size-4" :stroke-width="1.5" />
@@ -190,15 +191,27 @@ function onMoreAction(id: string, target?: string) {
           </button>
         </IconTooltip>
       </div>
-      <button
-        v-else
-        type="button"
-        class="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary-background hover:text-base-foreground"
-        aria-label="Close details"
-        @click="f.closeDetails"
-      >
-        <X class="size-4" :stroke-width="1.5" />
-      </button>
+      <!-- Non-lightbox: app-mode (white, single asset only) + close. Both size-8 to
+           line up with each other. -->
+      <div v-else class="flex items-center gap-2">
+        <IconTooltip v-if="single" label="Re-generate in app mode" side="bottom">
+          <button
+            type="button"
+            class="flex size-8 items-center justify-center rounded-lg bg-base-foreground text-base-background transition-colors hover:bg-base-foreground/90"
+            aria-label="Re-generate in app mode"
+          >
+            <Sparkles class="size-4" :stroke-width="1.5" />
+          </button>
+        </IconTooltip>
+        <button
+          type="button"
+          class="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary-background hover:text-base-foreground"
+          aria-label="Close details"
+          @click="f.closeDetails"
+        >
+          <X class="size-4" :stroke-width="1.5" />
+        </button>
+      </div>
     </div>
 
     <div class="min-h-0 flex-1 overflow-y-auto">

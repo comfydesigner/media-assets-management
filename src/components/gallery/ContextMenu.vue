@@ -18,7 +18,8 @@ import {
 } from 'lucide-vue-next'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MAX_TAG_LENGTH } from './types'
-import { COLOR_LABELS } from './labels'
+import { LABEL_SWATCHES } from './labels'
+import LabelSwatchGrid from '@/components/panel/LabelSwatchGrid.vue'
 import KeybindBadge from './KeybindBadge.vue'
 import { useTabs } from '@/composables/useTabs'
 import { useExperiments } from '@/composables/useExperiments'
@@ -58,7 +59,7 @@ const singleRows: Row[] = [
   { id: 'inspect', label: 'Inspect asset', icon: ZoomIn, key: 'Enter' },
   { id: 'details', label: 'Show details', icon: Info, key: 'i' },
   { id: 'favorite', label: 'Favorite', icon: Star },
-  { id: 'label', label: 'Label', icon: Blend, submenu: 'colors' },
+  { id: 'label', label: 'Label as', icon: Blend, submenu: 'colors' },
   { id: 'tags', label: 'Add tags', icon: Tag, submenu: 'tags' },
   'divider',
   { id: 'download', label: 'Download', icon: Download },
@@ -72,7 +73,7 @@ const singleRows: Row[] = [
 const multiRows: Row[] = [
   { id: 'details', label: 'Show details', icon: Info, key: 'i' },
   { id: 'favorite', label: 'Favorite all', icon: Star },
-  { id: 'label', label: 'Label all', icon: Blend, submenu: 'colors' },
+  { id: 'label', label: 'Label all as', icon: Blend, submenu: 'colors' },
   { id: 'tags', label: 'Add tags', icon: Tag, submenu: 'tags' },
   'divider',
   { id: 'download', label: 'Download all', icon: Download },
@@ -163,7 +164,7 @@ const subPos = ref({ left: 0, top: 0 })
 const subFlipped = ref(false)
 // Workflow submenu matches the parent menu's width (264 context / 232 more); tags
 // stays its own width.
-const SUB_WIDTH = computed(() => ({ tags: 240, workflows: props.variant === 'more' ? 232 : 264, colors: 200 }))
+const SUB_WIDTH = computed(() => ({ tags: 240, workflows: props.variant === 'more' ? 232 : 264, colors: 240 }))
 // How far the submenu overlaps its parent's edge. A small overlap keeps the two
 // panels visually connected AND bridges the gap so a hover doesn't fall into
 // dead space (which would close the submenu) while moving toward it.
@@ -221,17 +222,57 @@ const tagOverLimit = computed(() => tagQuery.value.trim().length > MAX_TAG_LENGT
 watch(tagQuery, () => (subActive.value = 0))
 
 /* ── Color-label submenu (single color per asset) ────────────────────────────
- * "No label" (clear) followed by the 5 colors. Single-choice → picking applies
- * to the selection and dismisses the menu. */
-const colorRows: { id: string | null; name: string; dot: string }[] = [
-  { id: null, name: 'No label', dot: '' },
-  ...COLOR_LABELS,
-]
+ * Searchable, mirroring the tag submenu: "No label" (clear) + the labels in the
+ * sidebar's order (custom / alpha / color) so the menu + the 1–N keybinds line
+ * up with what's shown on the left. Typing filters by name; a non-matching query
+ * exposes a "Add '…' as a label" create row whose leading dot opens a swatch
+ * picker (LabelSwatchGrid) to choose the new label's color. Single-choice →
+ * picking applies to the selection and dismisses the menu. */
+const colorQuery = ref('')
+// Color chosen for the create row's new label (swatch grid); default = 1st swatch.
+const createColor = ref(LABEL_SWATCHES[0]!)
+const createColorOpen = ref(false)
+const colorSearchRef = ref<HTMLInputElement | null>(null)
+
+type ColorRow =
+  | { none: true; navIndex: number }
+  | { label: { id: string; name: string; dot: string }; navIndex: number }
+  | { create: string; navIndex: number }
+
+const colorExactMatch = computed(() => {
+  const q = colorQuery.value.trim().toLowerCase()
+  return q ? f.colorLabels.some((c) => c.name.toLowerCase() === q) : false
+})
+const colorRender = computed<ColorRow[]>(() => {
+  const q = colorQuery.value.trim().toLowerCase()
+  const out: ColorRow[] = []
+  let nav = 0
+  // "No label" (clear) only when not filtering — you wouldn't type to find it.
+  if (!q) out.push({ none: true, navIndex: nav++ })
+  for (const c of f.displayedLabels.value) {
+    if (!q || c.name.toLowerCase().includes(q)) out.push({ label: c, navIndex: nav++ })
+  }
+  if (q && !colorExactMatch.value) out.push({ create: colorQuery.value.trim(), navIndex: nav++ })
+  return out
+})
+
 const isColorApplied = (id: string | null) => f.colorSelectionState(id) === 'all'
 function selectColor(id: string | null) {
   f.setColorForSelection(id)
   emit('close')
 }
+function activateColor(row: ColorRow) {
+  if ('none' in row) selectColor(null)
+  else if ('create' in row) {
+    f.createLabelForSelection(row.create, createColor.value) // create + apply
+    emit('close')
+  } else selectColor(row.label.id)
+}
+
+watch(colorQuery, () => {
+  subActive.value = 0
+  createColorOpen.value = false
+})
 
 /* ── Actions ─────────────────────────────────────────────────────────────── */
 function selectAction(id: string) {
@@ -288,9 +329,15 @@ function openColorSub() {
   positionSub('label')
   openSub.value = 'colors'
   subActive.value = 0
+  colorQuery.value = ''
+  createColor.value = LABEL_SWATCHES[0]!
+  createColorOpen.value = false
   const idx = rootItems.value.findIndex((it) => it.submenu === 'colors')
   if (idx >= 0) active.value = idx
-  nextTick(() => clampSub())
+  nextTick(() => {
+    clampSub()
+    colorSearchRef.value?.focus()
+  })
 }
 
 function openSubFor(item: Item) {
@@ -373,7 +420,7 @@ function handleKey(e: KeyboardEvent) {
       openSub.value === 'workflows'
         ? filteredWorkflows.value.length
         : openSub.value === 'colors'
-          ? colorRows.length
+          ? colorRender.value.length
           : subItems.value.length
     if (e.key === 'ArrowDown') {
       e.preventDefault()
@@ -387,8 +434,8 @@ function handleKey(e: KeyboardEvent) {
         if (filteredWorkflows.value[subActive.value])
           selectWorkflow(filteredWorkflows.value[subActive.value]!.id)
       } else if (openSub.value === 'colors') {
-        const c = colorRows[subActive.value]
-        if (c) selectColor(c.id)
+        const row = colorRender.value[subActive.value]
+        if (row) activateColor(row)
       } else if (subItems.value[subActive.value]) {
         activateSub(subItems.value[subActive.value]!)
       }
@@ -656,33 +703,85 @@ function onOutside(e: PointerEvent) {
     </div>
   </div>
 
-  <!-- Color-label submenu — "No label" (clear) + 5 colors, single choice. -->
+  <!-- Color-label submenu — searchable (mirrors the tag submenu). "No label"
+       (clear) + the labels in sidebar order; typing filters by name and, with no
+       exact match, surfaces a create row whose dot opens a swatch picker. -->
   <div
     v-if="openSub === 'colors'"
     ref="subRef"
-    class="fixed z-50 flex flex-col items-start gap-1 overflow-hidden rounded-lg border border-border-default bg-base-background px-2 py-3 shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)]"
-    :style="{ left: `${subPos.left}px`, top: `${subPos.top}px`, width: `${SUB_WIDTH.colors}px` }"
+    class="fixed z-50 flex w-[240px] flex-col items-start gap-1 overflow-visible rounded-lg border border-border-default bg-base-background px-2 py-3 shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)]"
+    :style="{ left: `${subPos.left}px`, top: `${subPos.top}px` }"
     @mouseenter="clearSubTimer()"
   >
-    <button
-      v-for="(c, i) in colorRows"
-      :key="c.id ?? 'none'"
-      type="button"
-      class="flex h-8 w-full shrink-0 items-center gap-2 rounded-sm p-2 text-left transition-colors focus:outline-none"
-      :class="i === subActive ? 'bg-secondary-background' : ''"
-      @mousemove="subActive = i"
-      @click="selectColor(c.id)"
-    >
-      <span
-        v-if="c.dot"
-        class="size-3.5 shrink-0 rounded-full"
-        :style="{ backgroundColor: c.dot }"
+    <div class="w-full px-2">
+      <input
+        ref="colorSearchRef"
+        v-model="colorQuery"
+        type="text"
+        placeholder="Type a label…"
+        class="h-8 w-full min-w-0 bg-transparent text-sm leading-normal text-base-foreground placeholder:text-muted-foreground focus:outline-none"
       />
-      <span v-else class="size-3.5 shrink-0 rounded-full border border-border-default" />
-      <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">{{ c.name }}</span>
-      <!-- Digit shortcut: rows 1..5 map to keys 1..5 ("No label" has none). -->
-      <KeybindBadge v-if="i >= 1" :key-label="String(i)" class="shrink-0" />
-      <Check v-if="isColorApplied(c.id)" class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
-    </button>
+    </div>
+    <div class="h-px w-full shrink-0 bg-border-subtle" />
+
+    <template v-for="row in colorRender" :key="'none' in row ? 'none' : 'create' in row ? 'create' : row.label.id">
+      <!-- Create-new-label row: search text doubles as the name; leading dot opens
+           the swatch picker to choose the color. -->
+      <div v-if="'create' in row" class="relative w-full">
+        <button
+          type="button"
+          class="flex h-8 w-full shrink-0 items-center gap-2 rounded-sm p-2 text-left transition-colors focus:outline-none"
+          :class="row.navIndex === subActive ? 'bg-secondary-background' : ''"
+          @mousemove="subActive = row.navIndex"
+          @click="activateColor(row)"
+        >
+          <!-- Color dot — click opens the swatch grid (stops the create click). -->
+          <span
+            class="size-3.5 shrink-0 cursor-pointer rounded-full ring-1 ring-inset ring-black/20 transition-transform hover:scale-110"
+            :style="{ backgroundColor: createColor }"
+            role="button"
+            aria-label="Choose label color"
+            @click.stop="createColorOpen = !createColorOpen"
+          />
+          <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">Add “{{ row.create }}” as a label</span>
+          <Plus class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
+        </button>
+
+        <!-- Swatch picker popover (6 presets), anchored under the dot. -->
+        <div
+          v-if="createColorOpen"
+          class="absolute left-0 top-full z-50 mt-1 rounded-lg border border-border-default bg-base-background shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)]"
+        >
+          <LabelSwatchGrid :current="createColor" @select="createColor = $event; createColorOpen = false" />
+        </div>
+      </div>
+
+      <!-- "No label" (clear) + existing label rows. -->
+      <button
+        v-else
+        type="button"
+        class="flex h-8 w-full shrink-0 items-center gap-2 rounded-sm p-2 text-left transition-colors focus:outline-none"
+        :class="row.navIndex === subActive ? 'bg-secondary-background' : ''"
+        @mousemove="subActive = row.navIndex"
+        @click="activateColor(row)"
+      >
+        <template v-if="'none' in row">
+          <span class="size-3.5 shrink-0 rounded-full border border-border-default" />
+          <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">No label</span>
+          <Check v-if="isColorApplied(null)" class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
+        </template>
+        <template v-else>
+          <span class="size-3.5 shrink-0 rounded-full" :style="{ backgroundColor: row.label.dot }" />
+          <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">{{ row.label.name }}</span>
+          <!-- Digit shortcut only when unfiltered (1..N map to the sidebar order). -->
+          <KeybindBadge v-if="!colorQuery.trim()" :key-label="String(row.navIndex)" class="shrink-0" />
+          <!-- Fixed-width check slot: reserved even when unapplied so the keybind
+               badge column stays aligned across rows (Figma checks sit rightmost). -->
+          <span class="flex size-4 shrink-0 items-center justify-center">
+            <Check v-if="isColorApplied(row.label.id)" class="size-4 text-base-foreground" :stroke-width="1.5" />
+          </span>
+        </template>
+      </button>
+    </template>
   </div>
 </template>

@@ -51,12 +51,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
           :tags="filters.displayedTags.value"
           :tag-counts="filters.tagCounts.value"
           :sort-mode="filters.tagSort.value"
-          :labels="filters.colorLabels"
+          :labels="filters.displayedLabels.value"
+          :label-sort="filters.labelSort.value"
           :selected-labels="filters.selectedLabels"
           :label-counts="filters.labelCounts.value"
           @select-category="filters.selectCategory"
           @select-tag="filters.selectTag"
-          @add-tag="filters.addTag"
           @rename-tag="filters.renameTag"
           @delete-tag="filters.deleteTag"
           @delete-selected-tags="filters.deleteSelectedTags"
@@ -64,6 +64,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
           @set-sort="filters.setTagSort"
           @select-label="filters.selectLabel"
           @rename-label="filters.renameLabel"
+          @add-label="filters.addLabel"
+          @recolor-label="filters.recolorLabel"
+          @delete-label="filters.deleteLabel"
+          @move-label="filters.moveLabel"
+          @set-label-sort="filters.setLabelSort"
         />
         <Gallery :filters="filters" />
       </template>

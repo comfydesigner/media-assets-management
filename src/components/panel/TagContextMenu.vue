@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Pencil, Trash2 } from 'lucide-vue-next'
+import { Palette, Pencil, Trash2 } from 'lucide-vue-next'
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
 const props = withDefaults(
@@ -11,10 +11,12 @@ const props = withDefaults(
     noun?: string
     /** Labels are rename-only (no delete / no delete-selected). */
     renameOnly?: boolean
+    /** Add a "Change color" item (labels). */
+    recolor?: boolean
   }>(),
-  { noun: 'tag', renameOnly: false },
+  { noun: 'tag', renameOnly: false, recolor: false },
 )
-const emit = defineEmits<{ rename: []; delete: []; deleteSelected: []; close: [] }>()
+const emit = defineEmits<{ rename: []; delete: []; deleteSelected: []; recolor: []; close: [] }>()
 
 const menuRef = ref<HTMLElement | null>(null)
 const pos = ref({ left: props.x, top: props.y })
@@ -79,6 +81,15 @@ onBeforeUnmount(() => {
       >
         <Pencil class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
         <span class="text-sm leading-normal text-base-foreground">Rename {{ noun }}</span>
+      </button>
+      <button
+        v-if="recolor"
+        type="button"
+        class="flex h-8 w-full items-center gap-2 rounded-sm p-2 text-left transition-colors hover:bg-secondary-background focus:outline-none"
+        @click="$emit('recolor')"
+      >
+        <Palette class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
+        <span class="text-sm leading-normal text-base-foreground">Change color</span>
       </button>
       <button
         v-if="!renameOnly"

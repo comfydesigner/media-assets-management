@@ -25,18 +25,31 @@ const props = withDefaults(
 )
 const f = props.filters
 
-// Tag chips render first, then the other filter chips. (The all/any match control
-// moved to the "Future options" menu in the top bar.)
+// Chip order: label first, then tags, then everything else (media / model / etc.).
+const labelChips = computed(() => f.appliedFilterChips.value.filter((c) => c.key === 'label'))
 const tagChips = computed(() => f.appliedFilterChips.value.filter((c) => c.key === 'tag'))
-const otherChips = computed(() => f.appliedFilterChips.value.filter((c) => c.key !== 'tag'))
-// Divider between the tag chips and the other filter chips, when both are present.
-const showDivider = computed(() => tagChips.value.length > 0 && otherChips.value.length > 0)
+const otherChips = computed(() =>
+  f.appliedFilterChips.value.filter((c) => c.key !== 'label' && c.key !== 'tag'),
+)
+// Divider between the classification chips (label + tags) and everything else.
+const showDivider = computed(
+  () => labelChips.value.length + tagChips.value.length > 0 && otherChips.value.length > 0,
+)
 </script>
 
 <template>
   <div v-if="f.appliedFilterChips.value.length" class="flex flex-col gap-1.5">
     <div class="flex flex-wrap items-center gap-2">
-      <!-- Tag chips. -->
+      <!-- Label chips first (dot + name). -->
+      <FilterChip
+        v-for="chip in labelChips"
+        :key="`label:${chip.value}`"
+        :label="chip.label"
+        :dot="colorLabelByName(chip.value)?.dot ?? ''"
+        @remove="f.removeChip(chip)"
+      />
+
+      <!-- Then tag chips. -->
       <FilterChip
         v-for="chip in tagChips"
         :key="`tag:${chip.value}`"
@@ -45,7 +58,7 @@ const showDivider = computed(() => tagChips.value.length > 0 && otherChips.value
         @remove="f.removeChip(chip)"
       />
 
-      <!-- Divider: tags on the left, other filters on the right. -->
+      <!-- Divider: label + tags on the left, everything else on the right. -->
       <div v-if="showDivider" class="mx-0.5 h-5 w-px shrink-0 bg-border-default" aria-hidden="true" />
 
       <!-- Everything else (media type, model/lora/workflow, Favorited, Previews). -->
@@ -53,8 +66,7 @@ const showDivider = computed(() => tagChips.value.length > 0 && otherChips.value
         v-for="chip in otherChips"
         :key="`${chip.key}:${chip.value}`"
         :label="chip.label"
-        :icon="chip.key === 'label' ? undefined : chipIcon(chip.key)"
-        :dot="chip.key === 'label' ? (colorLabelByName(chip.value)?.dot ?? '') : undefined"
+        :icon="chipIcon(chip.key)"
         @remove="f.removeChip(chip)"
       />
 
