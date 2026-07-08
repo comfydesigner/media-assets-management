@@ -48,12 +48,24 @@ function optionsFor(key: string): string[] {
   if (key === 'tag') return f.tags
   // Labels are renameable → read the live names, not the static def options.
   if (key === 'label') return f.labelFilterOptions.value
-  return filterByKey(key).options ?? []
+  const def = filterByKey(key)
+  const base = def.options ?? []
+  // Single-select facets lead with the "all"/"everyone" (clear) option.
+  return def.single && def.allLabel ? [def.allLabel, ...base] : base
 }
-/** Single-select-style click: commit the value as a chip (toggle in/out). */
 function toggleOption(key: string, value: string) {
-  if (key === 'tag') f.toggleTag(value)
-  else f.toggleFilter(key, value)
+  if (f.filterValueConflict(key, value)) return // contradicts the other facet — ignore
+  if (key === 'tag') {
+    f.toggleTag(value)
+  } else {
+    const def = filterByKey(key)
+    // Single-select: replace with this value (or clear via the "all" option).
+    if (def.single) {
+      f.setSingleFilter(key, value === def.allLabel ? '' : value)
+      return // single facets aren't recorded as recents
+    }
+    f.toggleFilter(key, value)
+  }
   // Record newly-APPLIED values as recents (history) so applied filters surface
   // in RECENT — dedupe + cap. Toggling a value OFF doesn't record/remove it.
   if (isApplied(key, value)) {
@@ -71,7 +83,7 @@ function recordRecent(item: RecentItem) {
   recents.unshift(item)
   if (recents.length > RECENTS_MAX) recents.length = RECENTS_MAX
 }
-// Both toggle filters (Favorited, Previews) read/write a single bool ref.
+// Toggle filters (Favorited, Previews) each read/write a single bool ref.
 function toggleApplied(def: FilterDef): boolean {
   return def.key === 'previews' ? f.previews.value : f.favorited.value
 }
@@ -94,12 +106,22 @@ const visibleFilters = computed(() =>
 /** Whether a specific base-level filter value is currently applied (→ checkmark). */
 function isApplied(key: string, value: string): boolean {
   if (key === 'tag') return f.selectedTags.has(value)
+  const def = filterByKey(key)
+  // Single facets: the "all" option is active when nothing is selected.
+  if (def.single && value === def.allLabel) return (f.appliedFilters[key]?.size ?? 0) === 0
   return f.appliedFilters[key]?.has(value) ?? false
 }
 // Color swatch for a Label filter value ('' = "No label" → ring); null otherwise.
 function labelDot(key: string, value: string): string | null {
   return key === 'label' ? (colorLabelByName(value)?.dot ?? '') : null
 }
+
+// Section order + labels, shared by the idle grouped view AND the search view.
+const GROUPS: { key: FilterDef['group']; label: string }[] = [
+  { key: 'project', label: 'Filter by project info' },
+  { key: 'attribute', label: 'Filter by attribute' },
+  { key: 'metadata', label: 'Filter by metadata' },
+]
 
 /* ── Panel state ─────────────────────────────────────────────────────────── */
 const open = ref(false)
@@ -150,8 +172,9 @@ const rows = computed<Row[]>(() => {
   // Top-level free-text search. Shows, in order:
   //   1. a literal "Search for {q}" action,
   //   2. matching recent searches / applied filters,
-  //   3. a Filters section = matching filter categories (by label) PLUS matching
-  //      option values across filters, shown as "Type: value" pills.
+  //   3. the SAME project/attribute/metadata sections as idle — each listing its
+  //      matching categories (by label) PLUS its matching option values (shown as
+  //      "Type: value" pills) — so the section context isn't lost while searching.
   if (q) {
     out.push({ t: 'search', value: query.value.trim() })
 
@@ -163,19 +186,24 @@ const rows = computed<Row[]>(() => {
       recMatches.forEach(({ rec, idx }) => out.push({ t: 'recent', idx, rec }))
     }
 
-    const filterRows: Row[] = []
-    for (const def of visibleFilters.value) {
-      if (def.label.toLowerCase().includes(q)) filterRows.push({ t: 'category', def })
-    }
-    for (const def of visibleFilters.value) {
-      if (def.kind !== 'multi') continue
-      for (const value of optionsFor(def.key)) {
-        if (value.toLowerCase().includes(q)) filterRows.push({ t: 'searchOption', key: def.key, value })
+    for (const g of GROUPS) {
+      const sectionRows: Row[] = []
+      // Matching category drill-rows first…
+      for (const def of visibleFilters.value) {
+        if (def.group === g.key && def.label.toLowerCase().includes(q))
+          sectionRows.push({ t: 'category', def })
       }
-    }
-    if (filterRows.length) {
-      out.push({ t: 'header', label: 'Filters' })
-      out.push(...filterRows)
+      // …then matching values for filters in this section (incl. single-select).
+      for (const def of visibleFilters.value) {
+        if (def.group !== g.key || def.kind !== 'multi') continue
+        for (const value of optionsFor(def.key)) {
+          if (value.toLowerCase().includes(q)) sectionRows.push({ t: 'searchOption', key: def.key, value })
+        }
+      }
+      if (sectionRows.length) {
+        out.push({ t: 'header', label: g.label })
+        out.push(...sectionRows)
+      }
     }
     return out
   }
@@ -186,14 +214,12 @@ const rows = computed<Row[]>(() => {
     recents.forEach((rec, idx) => out.push({ t: 'recent', idx, rec }))
   }
   if (filtersVisible.value) {
-    out.push({ t: 'header', label: 'Filter by attribute' })
-    visibleFilters.value
-      .filter((d) => d.group === 'attribute')
-      .forEach((def) => out.push({ t: 'category', def }))
-    out.push({ t: 'header', label: 'Filter by metadata' })
-    visibleFilters.value
-      .filter((d) => d.group === 'metadata')
-      .forEach((def) => out.push({ t: 'category', def }))
+    for (const g of GROUPS) {
+      const cats = visibleFilters.value.filter((d) => d.group === g.key)
+      if (!cats.length) continue
+      out.push({ t: 'header', label: g.label })
+      cats.forEach((def) => out.push({ t: 'category', def }))
+    }
   }
   return out
 })
@@ -571,7 +597,9 @@ watch([query, subQuery, drill, filtersVisible], () => (active.value = 0))
             <button
               v-else-if="row.t === 'searchOption'"
               type="button"
-              class="group/row flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left transition-colors"
+              :disabled="!!f.filterValueConflict(row.key, row.value)"
+              :title="f.filterValueConflict(row.key, row.value) || undefined"
+              class="group/row flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-40"
               :class="navIndexOf(i) === active ? 'bg-secondary-background' : ''"
               @mousedown.prevent
               @mousemove="active = navIndexOf(i)"
@@ -613,7 +641,9 @@ watch([query, subQuery, drill, filtersVisible], () => (active.value = 0))
             <button
               v-else
               type="button"
-              class="group/row flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left transition-colors"
+              :disabled="!!f.filterValueConflict(row.key, row.value)"
+              :title="f.filterValueConflict(row.key, row.value) || undefined"
+              class="group/row flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-40"
               :class="navIndexOf(i) === active ? 'bg-secondary-background' : ''"
               @mousedown.prevent
               @mousemove="active = navIndexOf(i)"

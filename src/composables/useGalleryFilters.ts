@@ -47,6 +47,13 @@ const MEDIA_LABELS: Record<MediaType, string> = {
  * or switch to the Media Assets tab (and vice versa). Only one surface is mounted
  * at a time, so a shared instance is safe.
  */
+/** The "unfiled" bucket: personal workflows not attributed to any project,
+ *  private to the current user. A peer of "All projects" in the project switcher,
+ *  NOT a project itself — so "All projects" deliberately excludes it. */
+export const MY_WORKFLOWS = 'My Workflows'
+/** Meta-scope: every FILED asset (all named projects), excludes My workflows. */
+export const ALL_PROJECTS = 'All projects'
+
 let sharedFilters: ReturnType<typeof createGalleryFilters> | null = null
 export function useGalleryFilters() {
   return (sharedFilters ??= createGalleryFilters())
@@ -77,6 +84,23 @@ function createGalleryFilters() {
     }
     return counts
   })
+  /** Per-tag counts within the CURRENTLY-SCOPED project (sidebar facet). "All
+   *  projects" = every asset. Drives the sidebar counts AND which tags show —
+   *  only tags actually applied within the project appear (no 0-count rows).
+   *  (The global `tagCounts` above still backs the tag-apply menus.) */
+  const projectTagCounts = computed<Record<string, number>>(() => {
+    const counts: Record<string, number> = {}
+    for (const t of tags) counts[t] = 0
+    const all = selectedProject.value === ALL_PROJECTS
+    for (const a of assets) {
+      if (a.preview) continue
+      // "All projects" counts only filed assets (excludes My workflows); a named
+      // scope counts only its own.
+      if (all ? a.project === MY_WORKFLOWS : a.project !== selectedProject.value) continue
+      for (const t of a.tags) if (t in counts) counts[t]++
+    }
+    return counts
+  })
 
   /**
    * Tag sort mode. 'custom' = the manual (drag) order, default. 'alpha' = a
@@ -84,9 +108,11 @@ function createGalleryFilters() {
    * Custom restores the manual order). Drag-reorder is only enabled in custom.
    */
   const tagSort = ref<'custom' | 'alpha'>('custom')
-  const displayedTags = computed(() =>
-    tagSort.value === 'alpha' ? [...tags].sort((a, b) => a.localeCompare(b)) : tags,
-  )
+  const displayedTags = computed(() => {
+    // Only tags applied to assets in the current project scope (no 0-count rows).
+    const applied = tags.filter((t) => projectTagCounts.value[t] > 0)
+    return tagSort.value === 'alpha' ? [...applied].sort((a, b) => a.localeCompare(b)) : applied
+  })
   function setTagSort(mode: 'custom' | 'alpha') {
     tagSort.value = mode
   }
@@ -116,11 +142,19 @@ function createGalleryFilters() {
     for (const name of [...selectedTags]) deleteTag(name)
   }
 
-  /** Drag-to-reorder a tag: move the item at `from` to land at index `to`. */
+  /** Drag-to-reorder a tag. `from`/`to` index into the DISPLAYED (filtered) list,
+   *  so map them back to the full `tags` array by name — reordering stays correct
+   *  even when some tags are hidden (0-count in the current project). */
   function moveTag(from: number, to: number) {
-    if (from === to || from < 0 || to < 0 || from >= tags.length || to >= tags.length) return
-    const [item] = tags.splice(from, 1)
-    tags.splice(to, 0, item!)
+    const view = displayedTags.value
+    const fromName = view[from]
+    const toName = view[to]
+    if (!fromName || !toName || fromName === toName) return
+    const fi = tags.indexOf(fromName)
+    const ti = tags.indexOf(toName)
+    if (fi < 0 || ti < 0) return
+    const [item] = tags.splice(fi, 1)
+    tags.splice(ti, 0, item!)
   }
 
   function deleteTag(name: string) {
@@ -174,12 +208,88 @@ function createGalleryFilters() {
     return scale[sizeStep.value - 1]!
   })
 
+  /* ── Projects (mock) ──────────────────────────────────────────────────────
+   * A project scopes the library to a subset of assets. "All projects" is the
+   * union (everything); each real project owns a stable slice (see the asset
+   * partition below). Selecting one filters the grid. (ALL_PROJECTS is the
+   * module-level export above.) */
+  const PROJECT_NAMES = [
+    'The Matrix',
+    'Personal R&D',
+    'Marketing 2026',
+    'Coca-Cola Ad',
+    'Q3 Launch Site',
+    'Brand Library',
+    'Client X',
+    'Indie Short Film',
+  ] as const
+  // Active works-in-progress → mostly unpublished drafts; the rest (delivered
+  // client work, libraries) are mostly published.
+  const DRAFT_HEAVY = new Set<string>(['Personal R&D', 'Indie Short Film', 'The Matrix'])
+
   /** Reactive working copy so the randomizer button can re-roll names. Includes
    *  the temporary preview assets (gated out of the grid unless "Show preview
    *  assets" is on — see filteredAssets). */
   const assets = reactive(
-    [...BASE_ASSETS, ...EXTRA_ASSETS, ...MEDIA_JOB_ASSETS, ...PREVIEW_ASSETS].map((a) => ({ ...a })),
+    [...BASE_ASSETS, ...EXTRA_ASSETS, ...MEDIA_JOB_ASSETS, ...PREVIEW_ASSETS].map((a, i) => {
+      // Two axes: every asset belongs to a named PROJECT (round-robin by index)
+      // AND has a STATUS — published (shared with the project) or draft (private
+      // to its author). Draft-heavy projects are ~80% drafts (active WIP); the
+      // rest ~20%. Drafts are always the current user's ("My Drafts" = mine +
+      // unpublished — others' drafts aren't visible to me).
+      // Every 7th asset is "unfiled" — a personal workflow in no project (the
+      // "My workflows" bucket). 7 is coprime with the 8 projects so the carve
+      // spreads across them instead of emptying one. Unfiled assets are always
+      // the current user's private drafts (you "Publish to" a project later).
+      const project = i % 7 === 0 ? MY_WORKFLOWS : PROJECT_NAMES[i % PROJECT_NAMES.length]!
+      const isDraft =
+        project === MY_WORKFLOWS ? true : DRAFT_HEAVY.has(project) ? i % 5 !== 0 : i % 5 === 4
+      // Personal R&D narrative: a few old published assets, then a recent burst of
+      // draft test-generations. Override createdAt so its drafts get the newest
+      // timestamps (sort to the top, newest-first) and its published sink to the
+      // bottom. Other projects keep their original timestamps.
+      const createdAt = project === 'Personal R&D' ? (isDraft ? 9000 + i : i) : a.createdAt
+      return {
+        ...a,
+        project,
+        status: (isDraft ? 'draft' : 'published') as 'draft' | 'published',
+        // Mock authorship — drives "Created by" (Me / Others); drafts are always Me.
+        createdBy: isDraft || i % 3 === 0 ? 'Me' : 'Others',
+        createdAt,
+      }
+    }),
   )
+
+  /** Currently-scoped project ("All projects" = no scoping). REAL behavior: a
+   *  workflow's media panel opens to the project that workflow belongs to (and
+   *  "My workflows" when it's unattributed). This prototype has no real
+   *  workflow→project link, so 'Personal R&D' is a hardcoded stand-in default. */
+  const selectedProject = ref<string>('Personal R&D')
+  function selectProject(name: string) {
+    if (name === selectedProject.value) return
+    selectedProject.value = name
+    // Changing project swaps the visible asset pool — drop the now-offscreen
+    // selection so stale selections don't carry across projects.
+    clearSelection()
+  }
+  /** Project list for the switcher: "All projects" (total) + each project with
+   *  its asset count. Counts exclude previews (the default-hidden pool), so the
+   *  real projects always sum to "All projects". */
+  const projects = computed(() => {
+    const counts: Record<string, number> = {}
+    for (const a of assets) {
+      if (a.preview) continue
+      counts[a.project] = (counts[a.project] ?? 0) + 1
+    }
+    // "All projects" (the cross-project firehose) is intentionally NOT offered in
+    // either selector — neither the tab nor the dock: a user always works within a
+    // specific project (or My Workflows). The constant + filteredAssets handling
+    // stay as a defensive no-op for the folders-experiment breadcrumb root.
+    return [
+      { name: MY_WORKFLOWS, count: counts[MY_WORKFLOWS] ?? 0 },
+      ...PROJECT_NAMES.map((p) => ({ name: p, count: counts[p] ?? 0 })),
+    ]
+  })
 
   /**
    * Asset selection — lives here (not in AssetGrid) so the header's Select-all
@@ -222,6 +332,30 @@ function createGalleryFilters() {
       if (a) a.favorite = true
     }
   }
+
+  /** Publish the selection — flip every selected DRAFT asset to published
+   *  (already-published ones are untouched). Right-click → Publish / Publish all.
+   *  `toProject` (from "Publish to ›") also FILES unfiled "My workflows" assets
+   *  into that project as it publishes them. */
+  function publishSelected(toProject?: string) {
+    for (const name of selectedAssets) {
+      const a = assets.find((x) => x.name === name)
+      if (a && a.status === 'draft') {
+        a.status = 'published'
+        if (toProject && a.project === MY_WORKFLOWS) a.project = toProject
+      }
+    }
+  }
+  /** Whether any selected asset is unfiled (in My workflows) → publishing it needs
+   *  a destination project ("Publish to ›" instead of a plain "Publish"). */
+  const selectionHasUnfiled = computed(() =>
+    [...selectedAssets].some((n) => assets.find((a) => a.name === n)?.project === MY_WORKFLOWS),
+  )
+  /** How many selected assets are still drafts (drives the confirm-dialog count). */
+  const selectedDraftCount = computed(
+    () =>
+      [...selectedAssets].filter((n) => assets.find((a) => a.name === n)?.status === 'draft').length,
+  )
 
   /** True when every selected asset is already favorited (drives the star state). */
   const allSelectedFavorited = computed(
@@ -439,17 +573,22 @@ function createGalleryFilters() {
     }
   }
 
+  // Empty the label filter. Per-value delete (NOT .clear()): clearing the set to
+  // empty didn't reliably re-trigger the chip-bar computed (it tracks iteration),
+  // leaving a stale label chip behind.
+  function clearLabelFilter() {
+    const set = appliedFilters['label']
+    if (set) for (const v of [...set]) set.delete(v)
+    labelAnchor.value = null
+  }
   function selectCategory(cat: Category) {
     activeCategory.value = cat
     selectedTags.clear()
     tagAnchor.value = null
     // Labels are a sidebar facet too — picking a category clears them as well, so
-    // "All" (and the others) fully reset the sidebar selection. Delete per-value
-    // (not .clear()) so the chip-bar computed re-runs — it tracks iteration, and
-    // an empty-set .clear() didn't reliably re-trigger it.
-    appliedFilters['label']?.clear()
+    // "All" (and the others) fully reset the sidebar selection.
+    clearLabelFilter()
     bumpFilters()
-    labelAnchor.value = null
     drilledJobId.value = null // navigating the rail exits any per-job drill-in
   }
 
@@ -463,6 +602,10 @@ function createGalleryFilters() {
     selectedTags.clear()
     selectedTags.add(tag)
     tagAnchor.value = tag
+    // Sidebar tag + label are ONE single-select facet: picking a tag drops any
+    // active label (and vice versa). Header flips Tagged ⇄ Labeled accordingly.
+    clearLabelFilter()
+    bumpFilters()
   }
 
   function removeTag(tag: string) {
@@ -492,6 +635,8 @@ function createGalleryFilters() {
   const appliedFilters = reactive<Record<string, Set<string>>>({
     date: new Set(),
     media: new Set(),
+    author: new Set(),
+    visibility: new Set(),
     label: new Set(),
     model: new Set(),
     lora: new Set(),
@@ -547,29 +692,16 @@ function createGalleryFilters() {
   })
 
   const labelAnchor = ref<string | null>(null)
-  function selectLabel(name: string, event: MouseEvent) {
+  // Sidebar label click — single-select (Finder-style replace), exactly like the
+  // sidebar tag click, and the same ONE facet: selecting a label drops any active
+  // tag. Header flips to `Labeled as "name"`. (Multi-label is still possible via
+  // the filter palette's Label facet — this is just the sidebar shortcut.)
+  function selectLabel(name: string, _event?: MouseEvent) {
     const order = labelNames.value
-    const idx = order.indexOf(name)
-    if (idx < 0) return
+    if (order.indexOf(name) < 0) return
+    selectedTags.clear()
+    tagAnchor.value = null
     const set = appliedFilters['label']!
-    if (event.shiftKey && labelAnchor.value) {
-      const a = order.indexOf(labelAnchor.value)
-      if (a >= 0) {
-        const [s, e] = [Math.min(idx, a), Math.max(idx, a)]
-        set.clear()
-        for (let i = s; i <= e; i++) set.add(order[i]!)
-        bumpFilters()
-        return
-      }
-    }
-    if (event.metaKey || event.ctrlKey) {
-      if (set.has(name)) set.delete(name)
-      else set.add(name)
-      labelAnchor.value = name
-      bumpFilters()
-      return
-    }
-    // Plain click: single-select (replace) — one label at a time by default.
     set.clear()
     set.add(name)
     labelAnchor.value = name
@@ -660,6 +792,15 @@ function createGalleryFilters() {
     s.has(value) ? s.delete(value) : s.add(value)
     bumpFilters()
   }
+  /** Single-select facet (Created by, Visibility): replace the set with exactly
+      `value`, or clear it when `value` is '' (the "all"/"everyone" option). */
+  function setSingleFilter(key: string, value: string) {
+    const s = appliedFilters[key]
+    if (!s) return
+    s.clear()
+    if (value) s.add(value)
+    bumpFilters()
+  }
   /** Chip × — always removes. */
   function removeFilter(key: string, value: string) {
     appliedFilters[key]?.delete(value)
@@ -693,6 +834,20 @@ function createGalleryFilters() {
   function filterTypeCount(key: string) {
     return appliedFilters[key]?.size ?? 0
   }
+  /** A single-select option that contradicts the OTHER facet's current value →
+   *  returns the reason to disable it (shown as a tooltip), else null. The only
+   *  impossible pair is "Created by: Others" × "Visibility: Private": others'
+   *  private (unpublished) assets are never visible to you, so the intersection is
+   *  always empty. (Everyone + Private is fine — that's just your own private
+   *  items.) Symmetric, so the dead-end is unreachable from either facet. */
+  function filterValueConflict(key: string, value: string): string | null {
+    void filterTick.value // re-evaluate when the other facet's single value changes
+    if (key === 'author' && value === 'Others' && appliedFilters['visibility']?.has('Private'))
+      return 'Private assets are always your own'
+    if (key === 'visibility' && value === 'Private' && appliedFilters['author']?.has('Others'))
+      return "You can't see others' private assets"
+    return null
+  }
 
   const anyFilterApplied = computed(
     () =>
@@ -718,13 +873,23 @@ function createGalleryFilters() {
    *  (The free-text search is NOT a chip — it stays in the search bar itself, with
    *  its own clear ✕; it still counts toward anyFilterApplied + clearAllFilters.) */
   const appliedFilterChips = computed(() => {
-    void filterTick.value // re-run on any appliedFilters mutation (see bumpFilters)
+    // Force a dependency on filterTick + every set's .size so this recomputes even
+    // when a nested reactive Set is emptied (Vue misses iteration deps on a
+    // programmatic empty-out — see the appliedFilters note). `dep` is USED in the
+    // guard below so these tracking reads can't be optimized away (a bare
+    // `void set.size` statement didn't reliably establish the dependency).
+    const dep =
+      filterTick.value +
+      selectedTags.size +
+      MOCK_FILTER_KEYS.reduce((n, k) => n + appliedFilters[k]!.size, 0)
     const out: { key: string; value: string; label: string }[] = []
-    for (const t of selectedTags) out.push({ key: 'tag', value: t, label: t })
-    for (const k of MOCK_FILTER_KEYS)
-      for (const v of appliedFilters[k]!) out.push({ key: k, value: v, label: v })
-    if (favorited.value) out.push({ key: 'favorited', value: '', label: 'Favorited' })
-    if (previews.value) out.push({ key: 'previews', value: '', label: 'Previews' })
+    if (dep >= 0) {
+      for (const t of selectedTags) out.push({ key: 'tag', value: t, label: t })
+      for (const k of MOCK_FILTER_KEYS)
+        for (const v of appliedFilters[k]!) out.push({ key: k, value: v, label: v })
+      if (favorited.value) out.push({ key: 'favorited', value: '', label: 'Favorited' })
+      if (previews.value) out.push({ key: 'previews', value: '', label: 'Previews' })
+    }
     return out
   })
 
@@ -766,6 +931,14 @@ function createGalleryFilters() {
       result = result.filter((a) => !a.preview)
     }
 
+    // Project scope: "All projects" = every FILED asset (excludes the unfiled
+    // "My workflows" bucket); otherwise just that scope's slice.
+    if (selectedProject.value === ALL_PROJECTS) {
+      result = result.filter((a) => a.project !== MY_WORKFLOWS)
+    } else {
+      result = result.filter((a) => a.project === selectedProject.value)
+    }
+
     if (activeCategory.value === 'favorites') {
       result = result.filter((a) => a.favorite)
     } else if (
@@ -790,6 +963,18 @@ function createGalleryFilters() {
     if (media && media.size > 0) {
       result = result.filter((a) => media.has(MEDIA_LABELS[a.mediaType ?? 'image']))
     }
+
+    // Created by (REAL): keep assets whose author bucket ("Me" / "Others") is
+    // among the selected values.
+    const author = appliedFilters['author']
+    if (author && author.size > 0) {
+      result = result.filter((a) => author.has(a.createdBy))
+    }
+
+    // Visibility (REAL): single-select — Private → my drafts, Published → shared.
+    const visibility = appliedFilters['visibility']
+    if (visibility?.has('Private')) result = result.filter((a) => a.status === 'draft')
+    else if (visibility?.has('Published')) result = result.filter((a) => a.status === 'published')
 
     // Color-label filter (REAL): keep assets whose label NAME (or "No label") is
     // among the selected values.
@@ -934,12 +1119,20 @@ function createGalleryFilters() {
    *            so the AND/OR logic is explicit (the chips name the actual tags).
    */
   const headerTitle = computed(() => {
+    void filterTick.value // react to label-set mutations (nested Set)
     if (selectedTags.size === 1) {
       const [only] = selectedTags
       return `Tagged with "${only}"`
     }
     if (selectedTags.size > 1)
       return experiments.tagMatchAny ? 'Tagged with any of these' : 'Tagged with all of these'
+    // Sidebar Labels are the same single-select facet as tags → `Labeled as "Red"`.
+    const labels = appliedFilters['label']
+    if (labels && labels.size === 1) {
+      const [only] = labels
+      return only ? `Labeled as "${only}"` : 'Labeled "No label"'
+    }
+    if (labels && labels.size > 1) return 'Labeled as any of these'
     return CATEGORY_LABELS[activeCategory.value]
   })
 
@@ -953,9 +1146,16 @@ function createGalleryFilters() {
   return {
     // state
     activeCategory,
+    projects,
+    /** Named projects only (no "All projects"/"My workflows") — the "Publish to ›"
+     *  destinations. */
+    projectNames: PROJECT_NAMES,
+    selectedProject,
+    selectProject,
     selectedTags,
     tags,
     tagCounts,
+    projectTagCounts,
     tagSort,
     displayedTags,
     sortOrder,
@@ -984,10 +1184,12 @@ function createGalleryFilters() {
     previews,
     searchQuery,
     toggleFilter,
+    setSingleFilter,
     removeFilter,
     toggleFavorited,
     togglePreviews,
     filterTypeCount,
+    filterValueConflict,
     anyFilterApplied,
     clearAllFilters,
     appliedFilterChips,
@@ -1000,6 +1202,9 @@ function createGalleryFilters() {
     favoriteSelected,
     toggleFavoriteSelected,
     allSelectedFavorited,
+    publishSelected,
+    selectedDraftCount,
+    selectionHasUnfiled,
     deleteSelected,
     // asset details panel
     detailsOpen,

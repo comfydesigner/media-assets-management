@@ -42,6 +42,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   'toggle-favorite': [name: string]
   'favorite-selected': []
+  'publish-selected': [target?: string]
   'delete-selected': []
   'show-details': []
   'show-tag-popover': []
@@ -79,6 +80,7 @@ const {
   menu,
   onCardContextMenu,
   onCardMore,
+  openSelectionMenu,
   closeMenu,
 } = useAssetSelection(
   () => props.assets,
@@ -94,6 +96,7 @@ const drag = useAssetDrag()
 const tabs = useTabs()
 function onMenuAction(id: string, target?: string) {
   if (id === 'favorite') emit('favorite-selected')
+  else if (id === 'publish') emit('publish-selected', target)
   else if (id === 'delete') emit('delete-selected')
   else if (id === 'details') emit('show-details')
   else if (id === 'inspect') emit('inspect-asset')
@@ -374,13 +377,13 @@ defineExpose({ marqueePointerDown: onPointerDown })
     <SelectionToolbar
       v-if="selected.size > 0"
       :count="filters.selectionCount.value"
-      :filters="filters"
       :center-x="toolbarCenterX"
       :favorited="selectionFavorited"
       @clear="selected.clear()"
       @favorite="emit('favorite-selected')"
       @delete="emit('delete-selected')"
       @tag="emit('show-tag-popover')"
+      @more="openSelectionMenu"
     />
   </Transition>
 
@@ -390,6 +393,8 @@ defineExpose({ marqueePointerDown: onPointerDown })
       :x="menu.x"
       :y="menu.y"
       :multiple="menu.multiple"
+      :placement="menu.placement"
+      :width="menu.width"
       :filters="filters"
       :details-open="detailsOpen"
       @close="closeMenu"

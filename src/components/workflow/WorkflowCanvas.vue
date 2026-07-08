@@ -37,11 +37,18 @@ const minimapOpen = ref(true)
 // workflow tab seeds a Save Image node instead (the canvas is keyed per tab, so
 // the active tab id at mount identifies which workflow this instance is).
 type CanvasNode = { id: number; type: 'load' | 'save'; name: string; x: number; y: number }
-let nextId = 1
 const isSaveDemo = useTabs().activeId.value === 'workflow-2'
-const nodes = ref<CanvasNode[]>([
-  { id: 0, type: isSaveDemo ? 'save' : 'load', name: '', x: 320, y: 120 },
-])
+// "Save Image Demo" seeds just a Save Image node. Other workflow tabs seed a
+// minimal Load → Save graph (Load Image on the left, Save Image to its right).
+const nodes = ref<CanvasNode[]>(
+  isSaveDemo
+    ? [{ id: 0, type: 'save', name: '', x: 320, y: 120 }]
+    : [
+        { id: 0, type: 'load', name: '', x: 320, y: 120 },
+        { id: 1, type: 'save', name: '', x: 760, y: 120 },
+      ],
+)
+let nextId = nodes.value.length
 const selectedIds = ref<Set<number>>(new Set([0]))
 
 const zoomPct = computed(() => Math.round(zoom.value * 100))

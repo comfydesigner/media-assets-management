@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ChevronLeft, ChevronRight, Upload } from 'lucide-vue-next'
+import ProjectSelect from '@/components/panel/ProjectSelect.vue'
 import SearchBar from './SearchBar.vue'
 import SizeSlider from './SizeSlider.vue'
 import SortMenu from './SortMenu.vue'
@@ -54,22 +55,33 @@ defineEmits<{
 <template>
   <!-- WIDE: single row -->
   <div v-if="!compact" class="flex h-10 items-center gap-4 px-2">
-    <div class="flex min-w-0 flex-1 items-baseline gap-6">
-      <!-- Drilled into a job → breadcrumb (parent crumb exits); else plain title. -->
-      <nav v-if="drilledLabel" class="flex shrink-0 items-center gap-1 text-base leading-normal">
+    <div class="flex flex-1 items-center gap-6">
+      <!-- Breadcrumb: "Project ⌄ › category" (mirrors the dock). When drilled into a
+           job, the category crumb becomes the exit step and the job name is last.
+           -ml-1.5 cancels the project crumb's left padding so its first letter lines
+           up with the card thumbnails' left edge below. -->
+      <nav class="-ml-1.5 flex shrink-0 items-center gap-1 text-base leading-normal">
+        <ProjectSelect
+          variant="crumb"
+          :projects="filters.projects.value"
+          :selected="filters.selectedProject.value"
+          @select="filters.selectProject"
+        />
+        <ChevronRight class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
         <button
+          v-if="drilledLabel"
           type="button"
           class="shrink-0 whitespace-nowrap text-muted-foreground transition-colors hover:text-base-foreground"
           @click="$emit('exitJob')"
         >
           {{ title }}
         </button>
-        <ChevronRight class="size-4 shrink-0 translate-y-px text-muted-foreground" :stroke-width="1.5" />
-        <span class="whitespace-nowrap font-medium text-base-foreground">{{ drilledLabel }}</span>
+        <span v-else class="whitespace-nowrap font-medium text-base-foreground">{{ title }}</span>
+        <template v-if="drilledLabel">
+          <ChevronRight class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
+          <span class="whitespace-nowrap font-medium text-base-foreground">{{ drilledLabel }}</span>
+        </template>
       </nav>
-      <p v-else class="whitespace-nowrap text-base font-medium leading-normal text-base-foreground">
-        {{ title }}
-      </p>
       <div class="flex shrink-0 items-center gap-2">
         <p class="whitespace-nowrap text-sm leading-5 text-muted-foreground">
           {{ count }} {{ count === 1 ? 'asset' : 'assets' }}
@@ -135,6 +147,13 @@ defineEmits<{
   <div v-else class="flex flex-col gap-2 px-2">
     <SearchBar :filters="filters" />
     <div class="flex items-center gap-2">
+      <!-- Project crumb stays even when narrow (the category title is dropped). -->
+      <ProjectSelect
+        variant="crumb"
+        :projects="filters.projects.value"
+        :selected="filters.selectedProject.value"
+        @select="filters.selectProject"
+      />
       <!-- Drilled into a job → back to the category (the breadcrumb's parent crumb). -->
       <button
         v-if="drilledLabel"

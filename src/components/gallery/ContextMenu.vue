@@ -6,7 +6,9 @@ import {
   Download,
   FileOutput,
   Info,
+  Layers,
   Plus,
+  Globe,
   Star,
   Blend,
   Tag,
@@ -20,6 +22,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MAX_TAG_LENGTH } from './types'
 import { LABEL_SWATCHES } from './labels'
 import LabelSwatchGrid from '@/components/panel/LabelSwatchGrid.vue'
+import MiddleTruncate from '@/components/ui/MiddleTruncate.vue'
 import KeybindBadge from './KeybindBadge.vue'
 import { useTabs } from '@/composables/useTabs'
 import { useExperiments } from '@/composables/useExperiments'
@@ -38,8 +41,15 @@ const props = withDefaults(
     /** Details panel/popover currently open → the "Show details" row toggles to
      *  "Hide details". */
     detailsOpen?: boolean
+    /** 'below' (default): (x,y) is the menu's TOP-LEFT (cursor / hover-button).
+     *  'above': opens upward — used by the selection toolbar's "⋯". With `width`
+     *  set (panel mode) (x,y) is the menu's BOTTOM-CENTER; without it, BOTTOM-RIGHT. */
+    placement?: 'below' | 'above'
+    /** Panel mode: fixed pixel width (matches the selection toolbar). Overrides the
+     *  default 232/264 width and centers the menu on `x`. */
+    width?: number
   }>(),
-  { variant: 'context', detailsOpen: false },
+  { variant: 'context', detailsOpen: false, placement: 'below' },
 )
 const f = props.filters
 const emit = defineEmits<{ close: []; action: [id: string, target?: string] }>()
@@ -49,9 +59,12 @@ type Item = {
   id: string
   label: string
   icon: LucideIcon
-  submenu?: 'tags' | 'workflows' | 'colors'
+  submenu?: 'tags' | 'workflows' | 'colors' | 'projects'
   /** Keyboard shortcut hint shown as a trailing KeybindBadge. */
   key?: string
+  /** Destination project rendered after the label (middle-truncated) — used by
+   *  "Publish to {project}" on filed drafts. */
+  project?: string
 }
 type Row = Item | 'divider'
 
@@ -61,6 +74,7 @@ const singleRows: Row[] = [
   { id: 'favorite', label: 'Favorite', icon: Star },
   { id: 'label', label: 'Label as', icon: Blend, submenu: 'colors' },
   { id: 'tags', label: 'Add tags', icon: Tag, submenu: 'tags' },
+  { id: 'publish', label: 'Publish', icon: Globe },
   'divider',
   { id: 'download', label: 'Download', icon: Download },
   'divider',
@@ -75,6 +89,7 @@ const multiRows: Row[] = [
   { id: 'favorite', label: 'Favorite all', icon: Star },
   { id: 'label', label: 'Label all as', icon: Blend, submenu: 'colors' },
   { id: 'tags', label: 'Add tags', icon: Tag, submenu: 'tags' },
+  { id: 'publish', label: 'Publish all', icon: Globe },
   'divider',
   { id: 'download', label: 'Download all', icon: Download },
   'divider',
@@ -87,16 +102,46 @@ const multiRows: Row[] = [
 // Compact menu behind the lightbox details-panel "…" button — the workflow/
 // delete actions "left over" from the context menu (Figma 2281:53006).
 const moreRows: Row[] = [
+  // Publish — private (draft) assets only (gated in activeRows), like the
+  // right-click menu. Pinned on top, split from the workflow actions.
+  { id: 'publish', label: 'Publish', icon: Globe },
+  'divider',
   { id: 'insert', label: 'Insert into workflow', icon: Waypoints, submenu: 'workflows' },
   { id: 'open', label: 'Open workflow', icon: Workflow },
   { id: 'export', label: 'Export workflow', icon: FileOutput },
   'divider',
   { id: 'delete', label: 'Delete asset', icon: Trash2 },
 ]
+// Only offer Publish when the selection actually has a draft to publish.
+const hasDraftInSelection = computed(() =>
+  f.detailSelectionAssets.value.some((a) => a.status === 'draft'),
+)
+// The single project the whole selection lives in (null if it spans several, or
+// includes unfiled). Drives "Publish to {project}" on filed drafts.
+const selectionProject = computed(() => {
+  const projs = new Set(f.detailSelectionAssets.value.map((a) => a.project))
+  return projs.size === 1 ? [...projs][0]! : null
+})
 const activeRows = computed<Row[]>(() => {
   const base = props.variant === 'more' ? moreRows : props.multiple ? multiRows : singleRows
-  // Favoriting gated behind the experiment → drop the Favorite row when off.
-  return experiments.favorites ? base : base.filter((r) => r === 'divider' || r.id !== 'favorite')
+  return base
+    .filter((r) => {
+      if (r === 'divider') return true
+      if (r.id === 'favorite') return experiments.favorites // gated behind the experiment
+      if (r.id === 'publish') return hasDraftInSelection.value // nothing to publish → hide
+      return true
+    })
+    .map((r) => {
+      if (r === 'divider' || r.id !== 'publish') return r
+      const prefix = props.multiple ? 'Publish all to' : 'Publish to'
+      // Unfiled (My workflows) drafts have no home project → "Publish to ›" drills
+      // into the project list to pick one.
+      if (f.selectionHasUnfiled.value) return { ...r, label: prefix, submenu: 'projects' as const }
+      // Filed drafts all in ONE project → name it: "Publish to {project}". Mixed
+      // projects (multi-select) keep the plain "Publish all".
+      if (selectionProject.value) return { ...r, label: prefix, project: selectionProject.value }
+      return r
+    })
 })
 
 // "Insert into workflow" submenu targets = the open workflow tabs (everything but
@@ -109,6 +154,9 @@ const workflowTargets = computed(() =>
     .filter((t) => t.kind !== 'media')
     .map((t) => ({ id: t.id, label: t.label, active: t.id === tabs.activeId.value })),
 )
+// "Publish to ›" destinations = the named projects (no "All projects"/"My
+// workflows" — you publish INTO a real project).
+const projectTargets = computed(() => f.projectNames)
 
 const query = ref('')
 const active = ref(0)
@@ -145,9 +193,62 @@ function buildRender(rows: Row[], q: string): RenderRow[] {
 const rootRender = computed(() => buildRender(activeRows.value, query.value.trim().toLowerCase()))
 const rootItems = computed(() => rootRender.value.filter((r): r is { item: Item; navIndex: number } => 'item' in r).map((r) => r.item))
 
+/* ── Inline label/tag results (flattened drill-in) ───────────────────────────
+ * Mirrors the filter menu: typing in the root search surfaces label + tag VALUES
+ * directly (not just the action rows), so "Red" lands the Red label without
+ * drilling into "Label as". Only labels + tags (not workflows/projects). When the
+ * query matches no existing label or tag, offer to create it as BOTH — a label
+ * row first, then a tag row. Activating any result applies it and closes (a quick
+ * search-and-apply palette; refine colors etc. via the full submenus). */
+type ResultRow =
+  | { kind: 'labelValue'; label: { id: string; name: string; dot: string } }
+  | { kind: 'tagValue'; tag: string }
+  | { kind: 'labelCreate'; text: string }
+  | { kind: 'tagCreate'; text: string }
+
+const resultRows = computed<ResultRow[]>(() => {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return []
+  const raw = query.value.trim()
+  const out: ResultRow[] = []
+  for (const c of f.displayedLabels.value) {
+    if (c.name.toLowerCase().includes(q)) out.push({ kind: 'labelValue', label: c })
+  }
+  for (const t of f.tags) {
+    if (t.toLowerCase().includes(q)) out.push({ kind: 'tagValue', tag: t })
+  }
+  // No existing label/tag matches → offer to create the query as both (label first).
+  if (out.length === 0) {
+    out.push({ kind: 'labelCreate', text: raw })
+    out.push({ kind: 'tagCreate', text: raw })
+  }
+  return out
+})
+// A typed tag name past the cap can't be created (matches the tag submenu).
+const resultTagOverLimit = computed(() => query.value.trim().length > MAX_TAG_LENGTH)
+
+// Unified keyboard nav order: filtered action rows first, then the inline results.
+type NavEntry = { type: 'action'; item: Item } | { type: 'result'; row: ResultRow }
+const navEntries = computed<NavEntry[]>(() => [
+  ...rootItems.value.map((item): NavEntry => ({ type: 'action', item })),
+  ...resultRows.value.map((row): NavEntry => ({ type: 'result', row })),
+])
+
+function activateResult(row: ResultRow) {
+  if (row.kind === 'labelValue') f.setColorForSelection(row.label.id)
+  else if (row.kind === 'tagValue') f.toggleTagForSelection(row.tag)
+  else if (row.kind === 'labelCreate') f.createLabelForSelection(row.text, createColor.value)
+  else if (row.kind === 'tagCreate') {
+    if (resultTagOverLimit.value) return // over the character cap — can't create
+    f.createTagForSelection(row.text)
+  }
+  emit('close')
+}
+
 watch(query, () => {
   active.value = 0
   hoverReady.value = false // typing reflows the list — ignore hover until a real move
+  createColorOpen.value = false // close the inline create-label swatch picker
 })
 
 /* ── Tag submenu model — wired to the REAL selection tags via `f` ──────────── */
@@ -157,19 +258,24 @@ const isApplied = (label: string) => f.tagSelectionState(label) === 'all'
 const tagCount = (label: string) => f.tagCounts.value[label] ?? 0
 const allTagModels = computed<TagModel[]>(() => f.tags.map((label) => ({ label })))
 
-const openSub = ref<null | 'tags' | 'workflows' | 'colors'>(null)
+const openSub = ref<null | 'tags' | 'workflows' | 'colors' | 'projects'>(null)
 const subPos = ref({ left: 0, top: 0 })
 // Whether the submenu actually opened to the LEFT of the parent (collision flip).
 // Drives which arrow key opens/closes it so the controls match what's on screen.
 const subFlipped = ref(false)
 // Workflow submenu matches the parent menu's width (264 context / 232 more); tags
 // stays its own width.
-const SUB_WIDTH = computed(() => ({ tags: 240, workflows: props.variant === 'more' ? 232 : 264, colors: 240 }))
+const SUB_WIDTH = computed(() => ({
+  tags: 240,
+  workflows: props.variant === 'more' ? 232 : 264,
+  colors: 240,
+  projects: props.variant === 'more' ? 232 : 264,
+}))
 // How far the submenu overlaps its parent's edge. A small overlap keeps the two
 // panels visually connected AND bridges the gap so a hover doesn't fall into
 // dead space (which would close the submenu) while moving toward it.
 const SUB_OVERLAP = 2
-function predictFlip(kind: 'tags' | 'workflows' | 'colors') {
+function predictFlip(kind: 'tags' | 'workflows' | 'colors' | 'projects') {
   const mr = menuRef.value?.getBoundingClientRect()
   if (!mr) return false
   return mr.right - 4 + SUB_WIDTH.value[kind] > window.innerWidth - 8
@@ -340,16 +446,35 @@ function openColorSub() {
   })
 }
 
+function openProjectSub() {
+  positionSub('publish')
+  openSub.value = 'projects'
+  subActive.value = 0
+  const idx = rootItems.value.findIndex((it) => it.submenu === 'projects')
+  if (idx >= 0) active.value = idx
+  nextTick(() => {
+    clampSub()
+    menuRef.value?.focus() // no search box — keep keys on the menu
+  })
+}
+
 function openSubFor(item: Item) {
   if (item.submenu === 'tags') openTagSub()
   else if (item.submenu === 'workflows') openWorkflowSub()
   else if (item.submenu === 'colors') openColorSub()
+  else if (item.submenu === 'projects') openProjectSub()
 }
 
 // Picking a target fires the insert action with the chosen workflow's TAB ID, so
 // the host can route it → navigate to that workflow + add Load Image node(s).
 function selectWorkflow(tabId: string) {
   emit('action', 'insert', tabId)
+  emit('close')
+}
+// "Publish to ›" → publish the selection INTO the chosen project (the host shows
+// the confirm, then files + publishes). Target = the project name.
+function selectProjectTarget(name: string) {
+  emit('action', 'publish', name)
   emit('close')
 }
 
@@ -419,9 +544,11 @@ function handleKey(e: KeyboardEvent) {
     const len =
       openSub.value === 'workflows'
         ? filteredWorkflows.value.length
-        : openSub.value === 'colors'
-          ? colorRender.value.length
-          : subItems.value.length
+        : openSub.value === 'projects'
+          ? projectTargets.value.length
+          : openSub.value === 'colors'
+            ? colorRender.value.length
+            : subItems.value.length
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       if (len) subActive.value = (subActive.value + 1) % len
@@ -433,6 +560,9 @@ function handleKey(e: KeyboardEvent) {
       if (openSub.value === 'workflows') {
         if (filteredWorkflows.value[subActive.value])
           selectWorkflow(filteredWorkflows.value[subActive.value]!.id)
+      } else if (openSub.value === 'projects') {
+        if (projectTargets.value[subActive.value])
+          selectProjectTarget(projectTargets.value[subActive.value]!)
       } else if (openSub.value === 'colors') {
         const row = colorRender.value[subActive.value]
         if (row) activateColor(row)
@@ -449,7 +579,7 @@ function handleKey(e: KeyboardEvent) {
     }
     return
   }
-  const items = rootItems.value
+  const items = navEntries.value
   if (e.key === 'ArrowDown') {
     e.preventDefault()
     if (items.length) active.value = (active.value + 1) % items.length
@@ -458,19 +588,20 @@ function handleKey(e: KeyboardEvent) {
     if (items.length) active.value = (active.value - 1 + items.length) % items.length
   } else if (e.key === 'Enter') {
     e.preventDefault()
-    const it = items[active.value]
-    if (!it) return
-    if (it.submenu) openSubFor(it)
-    else selectAction(it.id)
+    const entry = items[active.value]
+    if (!entry) return
+    if (entry.type === 'result') activateResult(entry.row)
+    else if (entry.item.submenu) openSubFor(entry.item)
+    else selectAction(entry.item.id)
   } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
     // Open with the arrow pointing toward where the submenu will appear (flips
     // to ArrowLeft when it would collide with the right edge).
-    const it = items[active.value]
-    if (it?.submenu) {
-      const openKey = predictFlip(it.submenu) ? 'ArrowLeft' : 'ArrowRight'
+    const entry = items[active.value]
+    if (entry?.type === 'action' && entry.item.submenu) {
+      const openKey = predictFlip(entry.item.submenu) ? 'ArrowLeft' : 'ArrowRight'
       if (e.key === openKey) {
         e.preventDefault()
-        openSubFor(it)
+        openSubFor(entry.item)
       }
     }
   } else if (e.key === 'Escape') {
@@ -514,9 +645,20 @@ onMounted(async () => {
   const el = menuRef.value
   if (el) {
     const M = 8
-    pos.value = {
-      left: Math.min(props.x, window.innerWidth - el.offsetWidth - M),
-      top: Math.min(props.y, window.innerHeight - el.offsetHeight - M),
+    if (props.placement === 'above') {
+      // Opens upward above the bottom-pinned selection toolbar. Panel mode (width
+      // set): x is the CENTER. Otherwise x is the anchor's right edge.
+      const w = el.offsetWidth
+      const rawLeft = props.width ? props.x - w / 2 : props.x - w
+      pos.value = {
+        left: Math.max(M, Math.min(rawLeft, window.innerWidth - w - M)),
+        top: Math.max(M, props.y - el.offsetHeight),
+      }
+    } else {
+      pos.value = {
+        left: Math.min(props.x, window.innerWidth - el.offsetWidth - M),
+        top: Math.min(props.y, window.innerHeight - el.offsetHeight - M),
+      }
     }
   }
   // Capture-phase so the menu sees keys before any host window listener (the
@@ -556,9 +698,9 @@ function onOutside(e: PointerEvent) {
   <div
     ref="menuRef"
     tabindex="-1"
-    class="fixed z-50 flex flex-col items-start gap-1 overflow-hidden rounded-lg border border-border-default bg-base-background px-2 py-3 shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)] focus:outline-none"
-    :class="variant === 'more' ? 'w-[232px]' : 'w-[264px]'"
-    :style="{ left: `${pos.left}px`, top: `${pos.top}px` }"
+    class="fixed z-50 flex flex-col items-start overflow-visible rounded-lg border border-border-default bg-base-background p-1 shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)] focus:outline-none"
+    :class="width ? '' : variant === 'more' ? 'w-[232px]' : 'w-[264px]'"
+    :style="{ left: `${pos.left}px`, top: `${pos.top}px`, ...(width ? { width: `${width}px` } : {}) }"
     @contextmenu.prevent  >
     <template v-if="variant !== 'more'">
       <div class="w-full px-2">
@@ -570,11 +712,11 @@ function onOutside(e: PointerEvent) {
           class="h-8 w-full min-w-0 bg-transparent text-sm leading-normal text-base-foreground placeholder:text-muted-foreground focus:outline-none"
         />
       </div>
-      <div class="h-px w-full shrink-0 bg-border-subtle" />
+      <div class="my-1 h-px w-full shrink-0 bg-border-subtle" />
     </template>
 
     <template v-for="(row, i) in rootRender" :key="'divider' in row ? `d${i}` : row.item.id">
-      <div v-if="'divider' in row" class="h-px w-full shrink-0 bg-border-subtle" />
+      <div v-if="'divider' in row" class="my-1 h-px w-full shrink-0 bg-border-subtle" />
       <button
         v-else
         type="button"
@@ -585,23 +727,103 @@ function onOutside(e: PointerEvent) {
         @mousemove="active = row.navIndex"
         @click="row.item.submenu ? openSubFor(row.item) : selectAction(row.item.id)"
       >
-        <component :is="row.item.icon" class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
-        <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">{{
+        <component :is="row.item.icon" class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
+        <!-- "Publish to {project}": the prefix is fixed; the project name middle-
+             truncates so a long name keeps its tail. -->
+        <span
+          v-if="row.item.project"
+          class="flex min-w-0 flex-1 items-center gap-1 text-sm leading-normal text-base-foreground"
+        >
+          <span class="shrink-0">{{ row.item.label }}</span>
+          <MiddleTruncate :text="row.item.project" class="min-w-0 flex-1" />
+        </span>
+        <span v-else class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">{{
           row.item.id === 'details' && detailsOpen ? 'Hide details' : row.item.label
         }}</span>
         <KeybindBadge v-if="row.item.key" :key-label="row.item.key" class="shrink-0" />
-        <ChevronRight v-if="row.item.submenu" class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
+        <ChevronRight v-if="row.item.submenu" class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
       </button>
     </template>
 
-    <div v-if="rootItems.length === 0" class="px-2 py-1 text-sm text-muted-foreground">No actions</div>
+    <!-- Inline label/tag results (flattened drill-in): label + tag value matches,
+         or "Add … as a label / tag" create rows when nothing matches. navIndex
+         continues after the action rows so arrow-key nav flows straight through. -->
+    <template v-if="resultRows.length">
+      <div v-if="rootItems.length" class="my-1 h-px w-full shrink-0 bg-border-subtle" />
+      <template
+        v-for="(row, j) in resultRows"
+        :key="row.kind + '-' + ('label' in row ? row.label.id : 'tag' in row ? row.tag : row.text)"
+      >
+        <!-- Create-label row — mirrors the "Label as" submenu's create row: a
+             clickable swatch dot (opens the color picker) + a trailing Plus. -->
+        <div v-if="row.kind === 'labelCreate'" class="relative w-full">
+          <button
+            type="button"
+            class="flex h-8 w-full shrink-0 items-center gap-2 rounded-sm p-2 text-left transition-colors focus:outline-none"
+            :class="rootItems.length + j === active ? 'bg-secondary-background' : ''"
+            @mousemove="active = rootItems.length + j"
+            @click="activateResult(row)"
+          >
+            <span
+              class="size-3.5 shrink-0 cursor-pointer rounded-full ring-1 ring-inset ring-black/20 transition-transform hover:scale-110"
+              :style="{ backgroundColor: createColor }"
+              role="button"
+              aria-label="Choose label color"
+              @click.stop="createColorOpen = !createColorOpen"
+            />
+            <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">Label as “{{ row.text }}”</span>
+            <Plus class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
+          </button>
+          <!-- Swatch picker popover (6 presets), anchored under the dot. -->
+          <div
+            v-if="createColorOpen"
+            class="absolute left-0 top-full z-50 mt-1 rounded-lg border border-border-default bg-base-background shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)]"
+          >
+            <LabelSwatchGrid :current="createColor" @select="createColor = $event; createColorOpen = false" />
+          </div>
+        </div>
+
+        <button
+          v-else
+          type="button"
+          :disabled="row.kind === 'tagCreate' && resultTagOverLimit"
+          class="flex h-8 w-full shrink-0 items-center gap-2 rounded-sm p-2 text-left transition-colors focus:outline-none disabled:cursor-not-allowed disabled:opacity-40"
+          :class="rootItems.length + j === active ? 'bg-secondary-background' : ''"
+          @mousemove="active = rootItems.length + j"
+          @click="activateResult(row)"
+        >
+          <!-- Label value: color dot + name + applied check. -->
+          <template v-if="row.kind === 'labelValue'">
+            <span class="size-3.5 shrink-0 rounded-full" :style="{ backgroundColor: row.label.dot }" />
+            <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">{{ row.label.name }}</span>
+            <Check v-if="isColorApplied(row.label.id)" class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
+          </template>
+          <!-- Tag value: tag icon + name + asset count + applied check. -->
+          <template v-else-if="row.kind === 'tagValue'">
+            <Tag class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
+            <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">{{ row.tag }}</span>
+            <span v-if="tagCount(row.tag)" class="shrink-0 text-sm leading-normal text-muted-foreground">
+              {{ tagCount(row.tag) }} {{ tagCount(row.tag) === 1 ? 'asset' : 'assets' }}
+            </span>
+            <Check v-if="isApplied(row.tag)" class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
+          </template>
+          <!-- Create-tag row — Plus + label, matching the tag submenu. -->
+          <template v-else>
+            <Plus class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
+            <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">Tag as “{{ row.text }}”</span>
+          </template>
+        </button>
+      </template>
+    </template>
+
+    <div v-if="navEntries.length === 0" class="px-2 py-1 text-sm text-muted-foreground">No actions</div>
   </div>
 
   <!-- Tag submenu (Figma 1718:15505) -->
   <div
     v-if="openSub === 'tags'"
     ref="subRef"
-    class="fixed z-50 flex w-[240px] flex-col items-start gap-1 overflow-hidden rounded-lg border border-border-default bg-base-background px-2 py-3 shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)]"
+    class="fixed z-50 flex w-[240px] flex-col items-start gap-1 overflow-hidden rounded-lg border border-border-default bg-base-background p-1 shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)]"
     :style="{ left: `${subPos.left}px`, top: `${subPos.top}px` }"
     @mouseenter="clearSubTimer()"  >
     <div class="w-full px-2">
@@ -609,7 +831,7 @@ function onOutside(e: PointerEvent) {
         ref="subSearchRef"
         v-model="tagQuery"
         type="text"
-        placeholder="Type a tag…"
+        placeholder="Search or create a new tag.."
         class="h-8 w-full min-w-0 bg-transparent text-sm leading-normal text-base-foreground placeholder:text-muted-foreground focus:outline-none"
       />
     </div>
@@ -628,8 +850,8 @@ function onOutside(e: PointerEvent) {
           @mousemove="subActive = row.navIndex"
           @click="activateSub(row)"
         >
-          <Plus class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
-          <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">Add “{{ row.create }}” as a tag</span>
+          <Plus class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
+          <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">Tag as “{{ row.create }}”</span>
         </button>
         <div
           v-if="tagOverLimit"
@@ -649,7 +871,7 @@ function onOutside(e: PointerEvent) {
         @mousemove="subActive = row.navIndex"
         @click="activateSub(row)"
       >
-        <Tag class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
+        <Tag class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
         <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">{{ row.tag.label }}</span>
         <span v-if="tagCount(row.tag.label)" class="shrink-0 text-sm leading-normal text-muted-foreground">
           {{ tagCount(row.tag.label) }} {{ tagCount(row.tag.label) === 1 ? 'asset' : 'assets' }}
@@ -664,7 +886,7 @@ function onOutside(e: PointerEvent) {
   <div
     v-if="openSub === 'workflows'"
     ref="subRef"
-    class="fixed z-50 flex flex-col items-start gap-1 overflow-hidden rounded-lg border border-border-default bg-base-background px-2 py-3 shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)]"
+    class="fixed z-50 flex flex-col items-start gap-1 overflow-hidden rounded-lg border border-border-default bg-base-background p-1 shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)]"
     :style="{ left: `${subPos.left}px`, top: `${subPos.top}px`, width: `${SUB_WIDTH.workflows}px` }"
     @mouseenter="clearSubTimer()"  >
     <div class="w-full px-2">
@@ -703,13 +925,36 @@ function onOutside(e: PointerEvent) {
     </div>
   </div>
 
+  <!-- "Publish to ›" submenu — pick a project to file + publish the unfiled
+       (My workflows) selection into. Short fixed list, no search. -->
+  <div
+    v-if="openSub === 'projects'"
+    ref="subRef"
+    class="fixed z-50 flex flex-col items-start gap-1 overflow-hidden rounded-lg border border-border-default bg-base-background p-1 shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)]"
+    :style="{ left: `${subPos.left}px`, top: `${subPos.top}px`, width: `${SUB_WIDTH.projects}px` }"
+    @mouseenter="clearSubTimer()"
+  >
+    <button
+      v-for="(p, i) in projectTargets"
+      :key="p"
+      type="button"
+      class="flex h-8 w-full shrink-0 items-center gap-2 rounded-sm p-2 text-left transition-colors focus:outline-none"
+      :class="i === subActive ? 'bg-secondary-background' : ''"
+      @mousemove="subActive = i"
+      @click="selectProjectTarget(p)"
+    >
+      <Layers class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
+      <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">{{ p }}</span>
+    </button>
+  </div>
+
   <!-- Color-label submenu — searchable (mirrors the tag submenu). "No label"
        (clear) + the labels in sidebar order; typing filters by name and, with no
        exact match, surfaces a create row whose dot opens a swatch picker. -->
   <div
     v-if="openSub === 'colors'"
     ref="subRef"
-    class="fixed z-50 flex w-[240px] flex-col items-start gap-1 overflow-visible rounded-lg border border-border-default bg-base-background px-2 py-3 shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)]"
+    class="fixed z-50 flex w-[240px] flex-col items-start gap-1 overflow-visible rounded-lg border border-border-default bg-base-background p-1 shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)]"
     :style="{ left: `${subPos.left}px`, top: `${subPos.top}px` }"
     @mouseenter="clearSubTimer()"
   >
@@ -718,7 +963,7 @@ function onOutside(e: PointerEvent) {
         ref="colorSearchRef"
         v-model="colorQuery"
         type="text"
-        placeholder="Type a label…"
+        placeholder="Search or create a new label.."
         class="h-8 w-full min-w-0 bg-transparent text-sm leading-normal text-base-foreground placeholder:text-muted-foreground focus:outline-none"
       />
     </div>
@@ -743,7 +988,7 @@ function onOutside(e: PointerEvent) {
             aria-label="Choose label color"
             @click.stop="createColorOpen = !createColorOpen"
           />
-          <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">Add “{{ row.create }}” as a label</span>
+          <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">Label as “{{ row.create }}”</span>
           <Plus class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
         </button>
 

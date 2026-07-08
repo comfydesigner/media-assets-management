@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Search } from 'lucide-vue-next'
 import TagSelector from './TagSelector.vue'
 import type { useGalleryFilters } from '@/composables/useGalleryFilters'
 
@@ -83,14 +82,13 @@ onBeforeUnmount(() => {
            close to the launching Tag button — short mouse travel. Grows upward.
            Horizontally centered on the asset grid (centerX), same as the toolbar. -->
       <div
-        class="absolute bottom-24 flex h-fit w-[482px] max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-border-default bg-base-background shadow-[0px_8px_32px_rgba(0,0,0,0.5)]"
+        class="absolute bottom-[88px] flex h-fit w-[482px] max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-border-default bg-base-background shadow-[0px_8px_32px_rgba(0,0,0,0.5)]"
         :style="{ left: `${centerX}px` }"
       >
         <!-- Search row: magnifier + input + the selection count on the right
              (cf. Linear's "N issues"). px-4 aligns the magnifier with the list
              row icons (px-2 body + px-2 row = 16px) — the app menu standard. -->
         <div class="flex items-center gap-2 px-4 py-3">
-          <Search class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
           <input
             ref="inputRef"
             v-model="query"

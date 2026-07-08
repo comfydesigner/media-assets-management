@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Download, Star, Tag, Trash2, X } from 'lucide-vue-next'
+import { Download, MoreHorizontal, Star, Tag, Trash2, X } from 'lucide-vue-next'
 import IconTooltip from '@/components/ui/IconTooltip.vue'
-import ColorLabelButton from './ColorLabelButton.vue'
 import { useExperiments } from '@/composables/useExperiments'
-import type { useGalleryFilters } from '@/composables/useGalleryFilters'
 
 const experiments = useExperiments()
 
@@ -17,24 +15,26 @@ const props = withDefaults(
      *  grid's midpoint, so it aligns with the grid-centered TagPopover. Falls
      *  back to viewport-center (50%) when absent. */
     centerX?: number
-    /** Gallery state — enables the color-label button (its popover reads/writes
-     *  the selection's color). */
-    filters?: ReturnType<typeof useGalleryFilters>
   }>(),
   { condensed: false, favorited: false },
 )
 
-const CONDENSED_BTN =
-  'flex size-9 items-center justify-center rounded-lg transition-colors hover:bg-base-background/10 focus:outline-none'
-const FULL_BTN =
-  'flex h-10 items-center justify-center rounded-lg px-3 transition-colors hover:bg-base-background/10 focus:outline-none'
-defineEmits<{
+const emit = defineEmits<{
   clear: []
   download: []
   favorite: []
   tag: []
   delete: []
+  /** "⋯" → open the full multi-select menu, anchored above the button. */
+  more: [rect: DOMRect]
 }>()
+function onMore(e: MouseEvent) {
+  // Emit the whole toolbar's rect (not the button's) so the menu can match its
+  // width + center over it, like the TagPopover.
+  const el = e.currentTarget as HTMLElement
+  const toolbar = el.closest('[data-selection-toolbar]') ?? el
+  emit('more', toolbar.getBoundingClientRect())
+}
 
 // Hovering the clear (X) button turns the count label into an "Unselect…" hint.
 const clearHover = ref(false)
@@ -49,11 +49,12 @@ const noun = () => (props.count === 1 ? 'asset' : 'assets')
   -->
   <div
     v-if="condensed"
-    class="flex w-full items-center gap-1 rounded-lg bg-base-foreground px-1.5 py-1.5 text-base-background shadow-[var(--shadow-floating-dark)]"
+    data-selection-toolbar
+    class="mx-auto flex w-full max-w-[482px] items-center gap-1 rounded-lg bg-base-foreground p-2 text-base-background shadow-[var(--shadow-floating-dark)]"
   >
     <button
       type="button"
-      class="flex size-9 items-center justify-center rounded-lg transition-colors hover:bg-base-background/10 focus:outline-none"
+      class="flex size-10 items-center justify-center rounded-lg transition-colors hover:bg-base-background/10 focus:outline-none"
       aria-label="Clear selection"
       @click="$emit('clear')"
       @mouseenter="clearHover = true"
@@ -73,7 +74,7 @@ const noun = () => (props.count === 1 ? 'asset' : 'assets')
     <IconTooltip label="Download">
       <button
         type="button"
-        class="flex size-9 items-center justify-center rounded-lg transition-colors hover:bg-base-background/10 focus:outline-none"
+        class="flex size-10 items-center justify-center rounded-lg transition-colors hover:bg-base-background/10 focus:outline-none"
         aria-label="Download"
         @click="$emit('download')"
       >
@@ -83,7 +84,7 @@ const noun = () => (props.count === 1 ? 'asset' : 'assets')
     <IconTooltip v-if="experiments.favorites" :label="favorited ? 'Remove from favorites' : 'Add to favorites'">
       <button
         type="button"
-        class="flex size-9 items-center justify-center rounded-lg transition-colors hover:bg-base-background/10 focus:outline-none"
+        class="flex size-10 items-center justify-center rounded-lg transition-colors hover:bg-base-background/10 focus:outline-none"
         aria-label="Favorite"
         @click="$emit('favorite')"
       >
@@ -95,12 +96,22 @@ const noun = () => (props.count === 1 ? 'asset' : 'assets')
         />
       </button>
     </IconTooltip>
-    <ColorLabelButton v-if="filters" :filters="filters" :trigger-class="CONDENSED_BTN" />
+    <IconTooltip label="More actions">
+      <button
+        type="button"
+        class="flex size-10 items-center justify-center rounded-lg transition-colors hover:bg-base-background/10 focus:outline-none"
+        aria-label="More actions"
+        data-asset-menu-trigger
+        @click="onMore"
+      >
+        <MoreHorizontal class="size-4" :stroke-width="1.5" />
+      </button>
+    </IconTooltip>
     <div class="mx-0.5 h-6 w-px bg-base-background/20" aria-hidden="true" />
     <IconTooltip label="Delete">
       <button
         type="button"
-        class="flex size-9 items-center justify-center rounded-lg transition-colors hover:bg-base-background/10 focus:outline-none"
+        class="flex size-10 items-center justify-center rounded-lg transition-colors hover:bg-base-background/10 focus:outline-none"
         aria-label="Delete"
         @click="$emit('delete')"
       >
@@ -117,6 +128,7 @@ const noun = () => (props.count === 1 ? 'asset' : 'assets')
   -->
   <div
     v-else
+    data-selection-toolbar
     class="fixed bottom-6 z-40 flex w-fit items-center gap-2 rounded-lg bg-base-foreground px-2 py-2 text-base-background shadow-[var(--shadow-floating-dark)]"
     :style="{ left: centerX != null ? `${centerX}px` : '50%', transform: 'translateX(-50%)' }"
   >
@@ -177,8 +189,6 @@ const noun = () => (props.count === 1 ? 'asset' : 'assets')
         </button>
       </IconTooltip>
 
-      <ColorLabelButton v-if="filters" :filters="filters" :trigger-class="FULL_BTN" />
-
       <IconTooltip label="Add tags">
         <button
           type="button"
@@ -187,6 +197,18 @@ const noun = () => (props.count === 1 ? 'asset' : 'assets')
           @click="$emit('tag')"
         >
           <Tag class="size-4" :stroke-width="1.5" />
+        </button>
+      </IconTooltip>
+
+      <IconTooltip label="More actions">
+        <button
+          type="button"
+          class="flex h-10 items-center justify-center rounded-lg px-3 transition-colors hover:bg-base-background/10 focus:outline-none"
+          aria-label="More actions"
+          data-asset-menu-trigger
+          @click="onMore"
+        >
+          <MoreHorizontal class="size-4" :stroke-width="1.5" />
         </button>
       </IconTooltip>
 

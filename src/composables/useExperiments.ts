@@ -18,12 +18,22 @@ type Experiments = {
    *  color labels, so the whole feature (sidebar category, filter, all star
    *  buttons/badges) only appears when this is on. */
   favorites: boolean
+  /** Dock project navigation UX — two designs we're demoing side by side:
+   *  'breadcrumb' = title is "Media Assets › Project ⌄"; 'folders' = Google
+   *  Drive-style folder grid at the root with drill-in. Toggled from the top-bar
+   *  switcher (dock / workflow tabs only). */
+  dockProjectStyle: 'breadcrumb' | 'folders'
+  /** Color the "created by someone else" avatar badge. Off = bordered monochrome
+   *  pill matching the PREV / DRAFT badges; on = a flat muted color fill. */
+  coloredCreatorBadges: boolean
 }
 
 const defaults: Experiments = {
   headerLayoutSwitcher: false,
   tagMatchAny: false,
   favorites: false,
+  dockProjectStyle: 'breadcrumb',
+  coloredCreatorBadges: false,
 }
 
 function load(): Experiments {

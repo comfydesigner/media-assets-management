@@ -11,7 +11,6 @@ import {
   RangeCalendarGridHead,
   RangeCalendarGridRow,
   RangeCalendarHeadCell,
-  RangeCalendarHeader,
   RangeCalendarHeading,
   RangeCalendarNext,
   RangeCalendarPrev,
@@ -45,55 +44,66 @@ const cellTrigger = [
 
 <template>
   <RangeCalendarRoot
-    v-slot="{ weekDays, grid }"
-    weekday-format="short"
+    v-slot="{ grid }"
     :number-of-months="2"
     fixed-weeks
-    class="select-none p-1 text-base-foreground"
+    class="relative mx-auto w-fit select-none p-1 text-base-foreground"
     @update:model-value="onRangeUpdate"
   >
-    <RangeCalendarHeader class="relative mb-2 flex items-center justify-between">
-      <RangeCalendarPrev :class="navBtn"><ChevronLeft class="size-4" :stroke-width="1.5" /></RangeCalendarPrev>
-      <RangeCalendarNext :class="navBtn"><ChevronRight class="size-4" :stroke-width="1.5" /></RangeCalendarNext>
-    </RangeCalendarHeader>
+    <!-- Prev/Next pinned to the top corners so they share the month-caption row
+         (shadcn-style), instead of living on their own row above the calendar. h-7
+         matches the caption height below so the chevrons line up with it. -->
+    <RangeCalendarPrev :class="[navBtn, 'absolute left-1 top-1 z-10']">
+      <ChevronLeft class="size-4" :stroke-width="1.5" />
+    </RangeCalendarPrev>
+    <RangeCalendarNext :class="[navBtn, 'absolute right-1 top-1 z-10']">
+      <ChevronRight class="size-4" :stroke-width="1.5" />
+    </RangeCalendarNext>
 
     <div class="flex gap-4">
-      <RangeCalendarGrid
-        v-for="month in grid"
-        :key="month.value.toString()"
-        class="border-collapse"
-      >
-        <RangeCalendarHeading class="mb-2 block text-center text-sm font-medium" :data-month="month.value.toString()">
-          {{ month.value.toDate('UTC').toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) }}
+      <!-- Per-month column: caption ABOVE the weekday row. The caption is a sibling
+           of the <table> grid (not nested inside it, which the browser reorders). -->
+      <div v-for="month in grid" :key="month.value.toString()">
+        <RangeCalendarHeading
+          class="mb-2 flex h-7 items-center justify-center text-sm font-medium"
+          :data-month="month.value.toString()"
+        >
+          {{ month.value.toDate('UTC').toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }) }}
         </RangeCalendarHeading>
-        <RangeCalendarGridHead>
-          <RangeCalendarGridRow class="mb-1 flex">
-            <RangeCalendarHeadCell
-              v-for="day in weekDays"
-              :key="day"
-              class="w-8 text-center text-xs font-normal text-muted-foreground"
+        <RangeCalendarGrid class="border-collapse">
+          <RangeCalendarGridHead>
+            <RangeCalendarGridRow class="mb-1 flex">
+              <!-- Weekday labels derived from the first displayed week's actual dates
+                   (not reka's `weekDays` slot, which returned garbled strings) so they
+                   always match reka's real column order. Same format helper the month
+                   caption uses. -->
+              <RangeCalendarHeadCell
+                v-for="date in month.rows[0]"
+                :key="date.toString()"
+                class="w-8 text-center text-xs font-normal text-muted-foreground"
+              >
+                {{ date.toDate('UTC').toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }).slice(0, 2) }}
+              </RangeCalendarHeadCell>
+            </RangeCalendarGridRow>
+          </RangeCalendarGridHead>
+          <RangeCalendarGridBody>
+            <RangeCalendarGridRow
+              v-for="(weekDates, i) in month.rows"
+              :key="`week-${i}`"
+              class="flex"
             >
-              {{ day.slice(0, 2) }}
-            </RangeCalendarHeadCell>
-          </RangeCalendarGridRow>
-        </RangeCalendarGridHead>
-        <RangeCalendarGridBody>
-          <RangeCalendarGridRow
-            v-for="(weekDates, i) in month.rows"
-            :key="`week-${i}`"
-            class="flex"
-          >
-            <RangeCalendarCell
-              v-for="weekDate in weekDates"
-              :key="weekDate.toString()"
-              :date="weekDate"
-              class="p-0"
-            >
-              <RangeCalendarCellTrigger :day="weekDate" :month="month.value" :class="cellTrigger" />
-            </RangeCalendarCell>
-          </RangeCalendarGridRow>
-        </RangeCalendarGridBody>
-      </RangeCalendarGrid>
+              <RangeCalendarCell
+                v-for="weekDate in weekDates"
+                :key="weekDate.toString()"
+                :date="weekDate"
+                class="p-0"
+              >
+                <RangeCalendarCellTrigger :day="weekDate" :month="month.value" :class="cellTrigger" />
+              </RangeCalendarCell>
+            </RangeCalendarGridRow>
+          </RangeCalendarGridBody>
+        </RangeCalendarGrid>
+      </div>
     </div>
   </RangeCalendarRoot>
 </template>

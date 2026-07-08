@@ -22,8 +22,10 @@ withDefaults(
     cancelLabel?: string
     /** Red action button + emphasis for destructive confirmations (delete). */
     destructive?: boolean
+    /** Inverted (white) action button — the app's high-emphasis CTA style. */
+    inverted?: boolean
   }>(),
-  { confirmLabel: 'Confirm', cancelLabel: 'Cancel', destructive: false },
+  { confirmLabel: 'Confirm', cancelLabel: 'Cancel', destructive: false, inverted: false },
 )
 const emit = defineEmits<{ 'update:open': [v: boolean]; confirm: []; cancel: [] }>()
 </script>
@@ -56,8 +58,14 @@ const emit = defineEmits<{ 'update:open': [v: boolean]; confirm: []; cancel: [] 
             {{ cancelLabel }}
           </AlertDialogCancel>
           <AlertDialogAction
-            class="flex h-9 items-center justify-center rounded-lg px-3.5 text-sm font-medium leading-none text-white transition-colors focus:outline-none"
-            :class="destructive ? 'bg-[#b33a3a] hover:bg-[#c64545]' : 'bg-azure-600 hover:bg-azure-600/90'"
+            class="flex h-9 items-center justify-center rounded-lg px-3.5 text-sm font-medium leading-none transition-colors focus:outline-none"
+            :class="
+              destructive
+                ? 'bg-[#b33a3a] text-white hover:bg-[#c64545]'
+                : inverted
+                  ? 'bg-base-foreground text-base-background hover:bg-base-foreground/90'
+                  : 'bg-azure-600 text-white hover:bg-azure-600/90'
+            "
             @click="emit('confirm')"
           >
             {{ confirmLabel }}

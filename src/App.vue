@@ -5,6 +5,7 @@ import WorkflowView from './components/workflow/WorkflowView.vue'
 import TabBar from './components/layout/TabBar.vue'
 import BlankPage from './components/layout/BlankPage.vue'
 import TooltipProvider from './components/ui/TooltipProvider.vue'
+import { Toaster } from 'vue-sonner'
 import { onBeforeUnmount, onMounted } from 'vue'
 import { useGalleryFilters } from './composables/useGalleryFilters'
 import { useTabs } from './composables/useTabs'
@@ -49,7 +50,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
           :active-category="filters.activeCategory.value"
           :selected-tags="filters.selectedTags"
           :tags="filters.displayedTags.value"
-          :tag-counts="filters.tagCounts.value"
+          :tag-counts="filters.projectTagCounts.value"
           :sort-mode="filters.tagSort.value"
           :labels="filters.displayedLabels.value"
           :label-sort="filters.labelSort.value"
@@ -82,5 +83,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
       <BlankPage v-else :label="tabs.activeTab.value.label" />
     </div>
   </div>
+
+  <!-- Sonner toasts (e.g. publish confirmation). Themed to the app's tokens so it
+       matches the surface and flips with the dark/light toggle. -->
+  <Toaster
+    position="bottom-right"
+    :offset="24"
+    :duration="3000"
+    :style="{
+      '--normal-bg': 'var(--secondary-background)',
+      '--normal-text': 'var(--base-foreground)',
+      '--normal-border': 'var(--border-default)',
+      '--success-bg': 'var(--secondary-background)',
+      '--success-text': 'var(--base-foreground)',
+      '--success-border': 'var(--border-default)',
+    }"
+  />
   </TooltipProvider>
 </template>

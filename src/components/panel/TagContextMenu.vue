@@ -68,7 +68,7 @@ onBeforeUnmount(() => {
       class="flex h-8 w-full items-center gap-2 rounded-sm p-2 text-left transition-colors hover:bg-secondary-background focus:outline-none"
       @click="$emit('deleteSelected')"
     >
-      <Trash2 class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
+      <Trash2 class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
       <span class="text-sm leading-normal text-base-foreground">Delete selected {{ noun }}s</span>
     </button>
 
@@ -79,7 +79,7 @@ onBeforeUnmount(() => {
         class="flex h-8 w-full items-center gap-2 rounded-sm p-2 text-left transition-colors hover:bg-secondary-background focus:outline-none"
         @click="$emit('rename')"
       >
-        <Pencil class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
+        <Pencil class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
         <span class="text-sm leading-normal text-base-foreground">Rename {{ noun }}</span>
       </button>
       <button
@@ -88,7 +88,7 @@ onBeforeUnmount(() => {
         class="flex h-8 w-full items-center gap-2 rounded-sm p-2 text-left transition-colors hover:bg-secondary-background focus:outline-none"
         @click="$emit('recolor')"
       >
-        <Palette class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
+        <Palette class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
         <span class="text-sm leading-normal text-base-foreground">Change color</span>
       </button>
       <button
@@ -97,7 +97,7 @@ onBeforeUnmount(() => {
         class="flex h-8 w-full items-center gap-2 rounded-sm p-2 text-left transition-colors hover:bg-secondary-background focus:outline-none"
         @click="$emit('delete')"
       >
-        <Trash2 class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
+        <Trash2 class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
         <span class="text-sm leading-normal text-base-foreground">Delete {{ noun }}</span>
       </button>
     </template>

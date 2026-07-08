@@ -1,4 +1,4 @@
-import { Blend, Box, Boxes, Calendar, Eye, Images, Star, Tag as TagIcon, Type, type LucideIcon } from 'lucide-vue-next'
+import { Blend, Box, Boxes, Calendar, Eye, Images, Star, Tag as TagIcon, Type, User, type LucideIcon } from 'lucide-vue-next'
 import { MODELS } from './assetMeta'
 import { LABEL_FILTER_OPTIONS } from './labels'
 
@@ -9,24 +9,20 @@ export interface FilterDef {
   label: string
   icon: LucideIcon
   kind: FilterKind
-  group: 'attribute' | 'metadata'
+  group: 'project' | 'attribute' | 'metadata'
   options?: string[] // static mock options; Tag uses the live tag list
+  /** Single-select facet: pick exactly one option (radio), no search. The
+   *  `allLabel` option clears the filter (shows everything). */
+  single?: boolean
+  allLabel?: string
 }
 
 export const FILTERS: FilterDef[] = [
   { key: 'date', label: 'Date', icon: Calendar, kind: 'date', group: 'attribute' },
   { key: 'tag', label: 'Tag', icon: TagIcon, kind: 'multi', group: 'attribute' },
-  {
-    key: 'media',
-    label: 'Media type',
-    icon: Images,
-    kind: 'multi',
-    group: 'attribute',
-    options: ['Image', 'Video', 'Audio', '3D model'],
-  },
-  { key: 'favorited', label: 'Favorited', icon: Star, kind: 'toggle', group: 'attribute' },
   // Color label — values are the color NAMES ("No label" + the palette). Rendered
-  // with a swatch dot wherever it appears (menus + chips).
+  // with a swatch dot wherever it appears (menus + chips). Sits under Tag (its
+  // sibling classification facet).
   {
     key: 'label',
     label: 'Label',
@@ -35,6 +31,40 @@ export const FILTERS: FilterDef[] = [
     group: 'attribute',
     options: LABEL_FILTER_OPTIONS,
   },
+  {
+    key: 'media',
+    label: 'Media type',
+    icon: Images,
+    kind: 'multi',
+    group: 'attribute',
+    options: ['Image', 'Video', 'Audio', '3D model'],
+  },
+  // Created by — who generated the asset. "Me" vs "Others" for now (could expand
+  // to specific teammates later). REAL: driven by each asset's `createdBy`.
+  // Grouped under "Project info" (collaboration context), not generic attributes.
+  {
+    key: 'author',
+    label: 'Created by',
+    icon: User,
+    kind: 'multi',
+    group: 'project',
+    single: true,
+    allLabel: 'Everyone',
+    options: ['Me', 'Others'],
+  },
+  // Visibility — single-select: All (no filter) / Private (only I can see them) /
+  // Published (shared with the project). REAL: driven by each asset's `status`.
+  {
+    key: 'visibility',
+    label: 'Visibility',
+    icon: Eye,
+    kind: 'multi',
+    group: 'project',
+    single: true,
+    allLabel: 'All',
+    options: ['Private', 'Published'],
+  },
+  { key: 'favorited', label: 'Favorited', icon: Star, kind: 'toggle', group: 'attribute' },
   // Shown only when "Show preview assets" is on (see each menu's filter list).
   { key: 'previews', label: 'Previews', icon: Eye, kind: 'toggle', group: 'attribute' },
   {
@@ -80,8 +110,9 @@ export const FILTERS: FilterDef[] = [
 // `options` array here anyway. Sorts the static lists once at module load so
 // every consumer (dock filter menu + tab search palette) shows the same order.
 for (const f of FILTERS) {
-  // Label keeps its own order ("No label" + palette order), like date/tag.
-  if (f.options && f.key !== 'date' && f.key !== 'tag' && f.key !== 'label') {
+  // Label keeps its own order ("No label" + palette order), like date/tag; single
+  // facets keep their authored order (e.g. Private before Published).
+  if (f.options && !f.single && f.key !== 'date' && f.key !== 'tag' && f.key !== 'label') {
     f.options.sort((a, b) => a.localeCompare(b))
   }
 }
@@ -92,7 +123,7 @@ export const filterByKey = (k: string) => FILTERS.find((x) => x.key === k)!
  *  (`date` only gets applied from the dock filter menu's presets — the gallery
  *  SearchBar still leaves Date as a stub — but it's a Set here so its chips +
  *  clear-all work the same as the others.) */
-export const MOCK_FILTER_KEYS = ['date', 'media', 'label', 'model', 'lora', 'workflow'] as const
+export const MOCK_FILTER_KEYS = ['date', 'media', 'author', 'visibility', 'label', 'model', 'lora', 'workflow'] as const
 
 /** Preset ranges for the Date filter (dock menu). */
 export const DATE_PRESETS = [

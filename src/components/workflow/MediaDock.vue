@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ArrowLeft, ExternalLink } from 'lucide-vue-next'
+import { ArrowLeft, ChevronRight, ExternalLink, Folder } from 'lucide-vue-next'
 import AssetCard from '@/components/gallery/AssetCard.vue'
 import AssetListRow from '@/components/gallery/AssetListRow.vue'
 import { colorLabelById } from '@/components/gallery/labels'
@@ -10,16 +10,19 @@ import DockSearch from '@/components/gallery/DockSearch.vue'
 import DockFilterMenu from '@/components/gallery/DockFilterMenu.vue'
 import FilterChips from '@/components/gallery/FilterChips.vue'
 import DockEmptyState from '@/components/gallery/DockEmptyState.vue'
+import ProjectSelect from '@/components/panel/ProjectSelect.vue'
 import DockDetailsPopover from '@/components/gallery/DockDetailsPopover.vue'
 import LightboxInspector from '@/components/gallery/LightboxInspector.vue'
 import QuickLook from '@/components/gallery/QuickLook.vue'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import IconTooltip from '@/components/ui/IconTooltip.vue'
 import SelectionToolbar from '@/components/gallery/SelectionToolbar.vue'
-import { useGalleryFilters } from '@/composables/useGalleryFilters'
+import { toast } from 'vue-sonner'
+import { ALL_PROJECTS, useGalleryFilters } from '@/composables/useGalleryFilters'
 import { useAssetSelection } from '@/composables/useAssetSelection'
 import { useAssetDrag } from '@/composables/useAssetDrag'
 import { useTabs } from '@/composables/useTabs'
+import { useExperiments } from '@/composables/useExperiments'
 import { DOCK_SIZE_BREAKPOINTS, type Category, type DockLayout } from '@/components/gallery/types'
 
 defineEmits<{ openMedia: [] }>()
@@ -65,9 +68,39 @@ const infoHidden = computed(() => !showName.value && !showDetails.value)
 
 // Committed dock search query (filters the grid by asset name).
 const searchQuery = ref('')
+
+/* ── Project navigation style (demo switch) ───────────────────────────────────
+ * Two designs toggled from the top-bar switcher (useExperiments.dockProjectStyle):
+ *   'breadcrumb' — the title is "Media Assets › Project ⌄" (ProjectSelect).
+ *   'folders'    — Google Drive-style: a folder grid at the root + the loose
+ *                  (unfiled) assets, drill into a project, header breadcrumb. */
+const experiments = useExperiments()
+const projectStyle = computed(() => experiments.dockProjectStyle)
+const rootProjectName = computed(() => ALL_PROJECTS)
+const atProjectRoot = computed(() => f.selectedProject.value === rootProjectName.value)
+// Dock scope list — the tab's projects MINUS the "All projects" firehose: in a
+// workflow you pick a specific project (or My Workflows), not "everything". Also
+// the folders-grid set (My Workflows + named projects).
+const dockProjects = computed(() => f.projects.value.filter((p) => p.name !== ALL_PROJECTS))
+const projectFolders = dockProjects
+// Folders-mode root = Drive "My Drive": the folder grid + the loose/unfiled
+// assets (no project). `showFolders` additionally hides the grid while searching.
+const atFoldersRoot = computed(
+  () => projectStyle.value === 'folders' && atProjectRoot.value && !f.drilledJobId.value,
+)
+const showFolders = computed(() => atFoldersRoot.value && !searchQuery.value.trim())
+function openFolder(name: string) {
+  f.selectProject(name)
+}
+function exitFolder() {
+  f.selectProject(rootProjectName.value)
+}
+
 const visibleAssets = computed(() => {
   // Drilled into a job → show its outputs as-is (no search filter; the search row
   // is hidden in that state). Otherwise the grouped/flat list + the dock search.
+  // At the folders-mode root the asset grid is hidden entirely (folders only),
+  // except while searching — then we search across everything.
   if (f.drilledJobId.value) return f.displayAssets.value
   const q = searchQuery.value.trim().toLowerCase()
   const base = f.displayAssets.value
@@ -77,13 +110,29 @@ const visibleAssets = computed(() => {
 // Collapse the title + tabs rows when scrolling the grid DOWN; reveal them the
 // moment the user scrolls back UP (Figma 1797-26563). The search row stays
 // pinned. The grid itself is the scroll container.
+//
+// Two boundary guards keep it from glitching:
+//   • At the BOTTOM, collapsing grows the viewport and clamps scrollTop, which
+//     fires a phantom "scrolled up" event → re-expand → re-clamp → oscillate
+//     (the jitter on a fast scroll-to-bottom). So near the bottom we stay
+//     collapsed and ignore that upward event.
+//   • If the content doesn't overflow (e.g. a small project, or collapsing
+//     itself removed the overflow), keep the header SHOWN — otherwise it can get
+//     stranded collapsed with no scrollbar left to scroll back up and reveal it.
 const headerCollapsed = ref(false)
 let lastScrollTop = 0
 function onGridScroll(e: Event) {
-  const top = (e.target as HTMLElement).scrollTop
-  if (top <= 4) headerCollapsed.value = false
-  else if (top > lastScrollTop + 2) headerCollapsed.value = true
-  else if (top < lastScrollTop - 2) headerCollapsed.value = false
+  const el = e.target as HTMLElement
+  const top = el.scrollTop
+  const overflow = el.scrollHeight - el.clientHeight
+  const nearBottom = overflow - top <= 8
+  let next = headerCollapsed.value
+  if (overflow <= 8) next = false
+  else if (top <= 4) next = false
+  else if (nearBottom) next = true
+  else if (top > lastScrollTop + 6) next = true
+  else if (top < lastScrollTop - 6) next = false
+  headerCollapsed.value = next
   lastScrollTop = top
 }
 
@@ -161,6 +210,7 @@ const {
   menu,
   onCardContextMenu,
   onCardMore,
+  openSelectionMenu,
   closeMenu,
 } = useAssetSelection(
   () => visibleAssets.value,
@@ -183,10 +233,39 @@ function doDelete() {
   confirmDeleteOpen.value = false
 }
 
+// Publish confirmation — context-menu Publish / Publish all routes here.
+const confirmPublishOpen = ref(false)
+const publishTarget = ref<string | undefined>()
+const publishCount = computed(() => f.selectedDraftCount.value)
+const publishNoun = computed(() => (publishCount.value === 1 ? 'asset' : 'assets'))
+const publishTitle = computed(() =>
+  publishTarget.value
+    ? `Publish ${publishCount.value} ${publishNoun.value} to ${publishTarget.value}?`
+    : `Publish ${publishCount.value} ${publishNoun.value}?`,
+)
+const publishDescription = computed(() => {
+  const subj = publishCount.value === 1 ? 'This asset' : `These ${publishCount.value} assets`
+  return publishTarget.value
+    ? `${subj} will be filed into ${publishTarget.value} and shared with everyone in the project.`
+    : `${subj} will be shared with everyone in the project.`
+})
+function requestPublish(target?: string) {
+  publishTarget.value = target
+  if (publishCount.value > 0) confirmPublishOpen.value = true
+}
+function doPublish() {
+  const n = publishCount.value
+  const target = publishTarget.value
+  f.publishSelected(target)
+  confirmPublishOpen.value = false
+  toast.success(`${n} ${n === 1 ? 'asset' : 'assets'} published${target ? ` to ${target}` : ''}`)
+}
+
 const drag = useAssetDrag()
 const tabs = useTabs()
 function onMenuAction(id: string, target?: string) {
   if (id === 'favorite') f.favoriteSelected()
+  else if (id === 'publish') requestPublish(target)
   else if (id === 'delete') requestDelete()
   else if (id === 'inspect') f.openInspect()
   else if (id === 'details') {
@@ -255,18 +334,48 @@ function onMenuAction(id: string, target?: string) {
              "Open" button's vertical center lines up with the canvas "Graph" button
              to its right (inset from the canvas top), with balanced breathing room
              above AND below before the divider. -->
-        <div class="flex items-center justify-between px-4 py-[13px]">
-          <span class="text-sm font-medium text-base-foreground">Media Assets</span>
-          <!-- Emphasized (fill + label) so it's discoverable — the full Media
-               Assets tab isn't open by default, so this is the way to expand. -->
+        <div class="flex items-center justify-between gap-2 px-4 py-[13px]">
+          <!-- Breadcrumb style: title doubles as "Media Assets › Project ⌄" (the
+               project name opens the switcher; "Media Assets" steps back to all).
+               Folders style: a plain title — projects live in the folder grid. -->
+          <ProjectSelect
+            v-if="projectStyle === 'breadcrumb'"
+            variant="breadcrumb"
+            root-crumb="Media Assets"
+            :projects="dockProjects"
+            :selected="f.selectedProject.value"
+            @select="f.selectProject"
+          />
+          <!-- Folders style: plain title at the root (folder grid); a header
+               breadcrumb "Assets › Project" once you're inside a project folder
+               (containment — the folder is the asset's home). "Assets" steps back
+               to the folder grid. -->
+          <div v-else-if="!atProjectRoot" class="flex min-w-0 items-center gap-0.5 text-sm">
+            <!-- Back anchor stays pinned + legible; the project name (trailing
+                 crumb) truncates, with a tooltip for the full name. -->
+            <button
+              type="button"
+              class="shrink-0 rounded px-1 py-0.5 font-medium text-muted-foreground transition-colors hover:bg-button-hovered hover:text-base-foreground focus:outline-none"
+              @click="exitFolder"
+            >
+              Media Assets
+            </button>
+            <ChevronRight class="size-3.5 shrink-0 text-muted-foreground" :stroke-width="1.5" />
+            <IconTooltip :label="f.selectedProject.value" side="bottom">
+              <span class="min-w-0 truncate font-medium text-base-foreground">{{ f.selectedProject.value }}</span>
+            </IconTooltip>
+          </div>
+          <span v-else class="text-sm font-medium text-base-foreground">Media Assets</span>
+          <!-- Icon-only (tooltip explains it) to free real estate for the project
+               name in the breadcrumb — the full Media Assets tab isn't open by
+               default, so this is the way to expand. -->
           <IconTooltip label="Open in Media Assets tab" side="bottom">
             <button
-              class="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-secondary-background px-2.5 text-sm leading-normal text-base-foreground transition-colors hover:bg-button-hovered focus:outline-none"
+              class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary-background text-base-foreground transition-colors hover:bg-button-hovered focus:outline-none"
               aria-label="Open in Media Assets tab"
               @click="$emit('openMedia')"
             >
               <ExternalLink class="size-4" :stroke-width="1.5" />
-              Open
             </button>
           </IconTooltip>
         </div>
@@ -333,25 +442,25 @@ function onMenuAction(id: string, target?: string) {
         <FilterChips :filters="f" clear-label="Clear all" clear-align="end" class="px-4 pb-2" />
       </div>
     </div>
+
     </template>
 
     <!-- DRILLED into a job: keep the panel title, swap everything else for a single
          "← Back to all assets" bar (Figma 1257-1388). The grid below shows just that
          job's outputs (visibleAssets → f.displayAssets). -->
     <template v-else>
-      <!-- h-8 on the title matches the normal header's Open-button height, so the
-           header doesn't change size when entering/leaving a job. Keep "Open" here
-           too — it carries the DRILLED state to the tab (shared gallery state). -->
+      <!-- size-8 title row matches the normal header's Open-button height, so the
+           header doesn't change size when entering/leaving a job. Icon-only Open
+           (tooltip) — it carries the DRILLED state to the tab (shared state). -->
       <div class="flex items-center justify-between px-4 py-[13px]">
         <span class="flex h-8 items-center text-sm font-medium text-base-foreground">Media Assets</span>
         <IconTooltip label="Open in Media Assets tab" side="bottom">
           <button
-            class="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-secondary-background px-2.5 text-sm leading-normal text-base-foreground transition-colors hover:bg-button-hovered focus:outline-none"
+            class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary-background text-base-foreground transition-colors hover:bg-button-hovered focus:outline-none"
             aria-label="Open in Media Assets tab"
             @click="$emit('openMedia')"
           >
             <ExternalLink class="size-4" :stroke-width="1.5" />
-            Open
           </button>
         </IconTooltip>
       </div>
@@ -378,6 +487,37 @@ function onMenuAction(id: string, target?: string) {
       @pointerdown="onPointerDown"
       @scroll="onGridScroll"
     >
+      <!-- Folders style (root): a Google Drive-style folder grid above the assets.
+           The PROJECTS / ASSETS labels are sticky (same as the Save node's
+           variable-picker subheaders). Headers + folder grid + asset grid are all
+           direct children of THIS scroll container so sticky pins to its viewport. -->
+      <template v-if="showFolders">
+        <!-- Divider lead-in via MARGIN (not padding) so the header's own padding
+             stays identical to the ASSETS header — the margin scrolls away when
+             the header pins, keeping both pinned headers consistent. -->
+        <div class="sticky top-0 z-10 mt-2 bg-base-background px-1 pb-2 pt-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          Projects
+        </div>
+        <div class="grid grid-cols-2 gap-2 pb-3 pt-2">
+          <!-- Tooltip surfaces the full project name, since chips truncate at this
+               width. -->
+          <IconTooltip v-for="p in projectFolders" :key="p.name" :label="p.name" side="top">
+            <button
+              type="button"
+              class="flex items-center gap-2 rounded-lg bg-secondary-background p-2.5 text-left transition-colors hover:bg-button-hovered focus:outline-none"
+              @click="openFolder(p.name)"
+            >
+              <Folder class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
+              <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">{{ p.name }}</span>
+              <span class="shrink-0 text-xs leading-normal text-muted-foreground">{{ p.count }}</span>
+            </button>
+          </IconTooltip>
+        </div>
+      </template>
+
+      <!-- Asset grid — hidden at the folders-mode root (which is folders only),
+           shown when scoped into a project, in breadcrumb mode, or while searching. -->
+      <template v-if="!showFolders">
       <!-- List view (Figma 1780-35593 row): thumbnail + name + meta, hover fills. -->
       <div v-if="visibleAssets.length && dockLayout === 'list'" class="flex flex-col gap-0.5 py-2">
         <AssetListRow
@@ -435,6 +575,7 @@ function onMenuAction(id: string, target?: string) {
         :filtered="f.anyFilterApplied.value"
         @reset="searchQuery = ''"
       />
+      </template>
 
     </div>
 
@@ -460,23 +601,23 @@ function onMenuAction(id: string, target?: string) {
       <div v-if="!toolbarFull" class="absolute inset-x-0 bottom-6 z-20 px-3">
         <SelectionToolbar
           :count="f.selectionCount.value"
-          :filters="f"
           condensed
           :favorited="f.allSelectedFavorited.value"
           @clear="f.clearSelection"
           @favorite="f.toggleFavoriteSelected"
           @delete="requestDelete"
+          @more="openSelectionMenu"
         />
       </div>
       <SelectionToolbar
         v-else
         :count="f.selectionCount.value"
-        :filters="f"
         :center-x="dockCenterX"
         :favorited="f.allSelectedFavorited.value"
         @clear="f.clearSelection"
         @favorite="f.toggleFavoriteSelected"
         @delete="requestDelete"
+        @more="openSelectionMenu"
       />
     </template>
 
@@ -488,6 +629,8 @@ function onMenuAction(id: string, target?: string) {
           :x="menu.x"
           :y="menu.y"
           :multiple="menu.multiple"
+          :placement="menu.placement"
+          :width="menu.width"
           :filters="f"
           :details-open="f.detailsOpen.value"
           @close="closeMenu"
@@ -516,6 +659,15 @@ function onMenuAction(id: string, target?: string) {
       destructive
       confirm-label="Delete"
       @confirm="doDelete"
+    />
+
+    <ConfirmDialog
+      v-model:open="confirmPublishOpen"
+      :title="publishTitle"
+      :description="publishDescription"
+      inverted
+      confirm-label="Publish"
+      @confirm="doPublish"
     />
   </div>
 </template>

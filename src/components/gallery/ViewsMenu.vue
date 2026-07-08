@@ -132,7 +132,7 @@ const triggerClass = computed(() =>
         :side-offset="4"
         class="z-50 w-64 outline-none"
       >
-        <Menu>
+        <Menu flush>
           <!-- Dock view modes: List / Grid: Small / Grid: Large (Figma 1780-35593).
                Small & Large are two distinct responsive sizes (min/max breakpoints,
                see DOCK_SIZE_BREAKPOINTS), not fixed column counts. -->

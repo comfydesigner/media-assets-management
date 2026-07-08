@@ -222,7 +222,19 @@ export function useAssetSelection(
   /* ── Context menu (right-click + the card's "more" button) ───────────────── */
   // `name` tracks which card owns the open menu, so the "more" button can TOGGLE
   // it (open → close → open) like our other menus, instead of reopening each click.
-  const menu = ref<{ x: number; y: number; multiple: boolean; name: string } | null>(null)
+  const menu = ref<{
+    x: number
+    y: number
+    multiple: boolean
+    name: string
+    placement?: 'below' | 'above'
+    /** Panel mode (selection toolbar): match the toolbar's width and center the
+     *  menu over it (x = center). Omitted for cursor/hover menus. */
+    width?: number
+  } | null>(null)
+  // Sentinel `name` for the menu opened from the selection toolbar's "⋯" button
+  // (not owned by any single card) so the toggle + outside-click logic still work.
+  const SELECTION_MENU = '__selection__'
 
   // Inside a multi-selection → act on the whole selection; otherwise select just
   // this card and show the single-asset menu. `x`/`y` is the menu's anchor point.
@@ -248,6 +260,24 @@ export function useAssetSelection(
       return
     }
     openCardMenu(name, rect.left, rect.bottom + 4)
+  }
+  // Selection toolbar "⋯": opens the SAME menu over the current selection (single
+  // vs multi by selection size), presented like the TagPopover — matched to the
+  // toolbar's width and centered above it with an 8px gap. Toggles, never mutates
+  // the selection. `rect` = the whole toolbar pill.
+  function openSelectionMenu(rect: DOMRect) {
+    if (menu.value?.name === SELECTION_MENU) {
+      menu.value = null
+      return
+    }
+    menu.value = {
+      x: rect.left + rect.width / 2, // center on the toolbar
+      y: rect.top - 8, // 8px gap above the toolbar
+      multiple: selected.size > 1,
+      name: SELECTION_MENU,
+      placement: 'above',
+      width: rect.width,
+    }
   }
   function closeMenu() {
     menu.value = null
@@ -411,6 +441,7 @@ export function useAssetSelection(
     menu,
     onCardContextMenu,
     onCardMore,
+    openSelectionMenu,
     closeMenu,
   }
 }

@@ -408,7 +408,17 @@ const sliderValue = computed({
               <ArrowLeft class="size-4" :stroke-width="1.5" />
             </button>
           </IconTooltip>
-          <span class="max-w-[40vw] truncate text-sm text-base-foreground">{{ asset?.name }}</span>
+          <div class="flex min-w-0 items-center gap-2">
+            <span class="max-w-[40vw] truncate text-sm text-base-foreground">{{ asset?.name }}</span>
+            <!-- Visibility badge — mirrors the card's PRIVATE pill (draft = only you). -->
+            <span
+              v-if="asset?.status === 'draft'"
+              class="inline-flex min-h-4 shrink-0 items-center rounded-full border border-border-default px-1.5 text-[10px] font-semibold uppercase leading-none tracking-wide text-base-foreground"
+              title="Only visible to you"
+            >
+              Private
+            </span>
+          </div>
         </div>
 
         <!-- Top-right cluster: "N of M" position + zoom pill (one unit) + show-panel (when hidden).

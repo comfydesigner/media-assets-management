@@ -126,8 +126,13 @@ export function mockGeneration(name: string): Generation {
   const fast = /schnell|turbo|lightning/i.test(model)
   // ~1 in 5 assets is a promptless upscale/hi-res pass (Prompt field hidden).
   const promptless = (h >>> 11) % 5 === 0
+  // Mimic Willie's versioned workflows: a named workflow is often an iterated
+  // version (v2–v4) — "SDXL portrait v3". ~1 in 4 is the original (no suffix).
+  // Upscale / hi-res passes are left unversioned (they already carry a ×N suffix).
+  const baseWorkflow = promptless ? at(PROMPTLESS_WORKFLOWS, h >>> 5) : at(WORKFLOWS, h >>> 5)
+  const wfVersion = promptless ? 0 : (h >>> 7) % 4 // 0 → original; 1,2,3 → v2,v3,v4
   return {
-    workflow: promptless ? at(PROMPTLESS_WORKFLOWS, h >>> 5) : at(WORKFLOWS, h >>> 5),
+    workflow: wfVersion === 0 ? baseWorkflow : `${baseWorkflow} v${wfVersion + 1}`,
     model,
     // schnell/turbo run at very low step counts; everything else 20–50.
     steps: fast ? at([4, 6, 8], h >>> 2) : at([20, 24, 28, 30, 35, 40, 50], h >>> 2),

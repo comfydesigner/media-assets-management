@@ -9,6 +9,7 @@ import TagPopover from './TagPopover.vue'
 import LightboxInspector from './LightboxInspector.vue'
 import QuickLook from './QuickLook.vue'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
+import { toast } from 'vue-sonner'
 import { useElementWidth } from '@/composables/useElementWidth'
 import type { useGalleryFilters } from '@/composables/useGalleryFilters'
 
@@ -31,6 +32,36 @@ function requestDelete() {
 function doDelete() {
   f.deleteSelected()
   confirmDeleteOpen.value = false
+}
+
+// Publish confirmation — context-menu Publish / Publish all / Publish to › routes
+// here. `publishTarget` (set by "Publish to ›") files the unfiled selection into
+// that project as it publishes.
+const confirmPublishOpen = ref(false)
+const publishTarget = ref<string | undefined>()
+const publishCount = computed(() => f.selectedDraftCount.value)
+const publishNoun = computed(() => (publishCount.value === 1 ? 'asset' : 'assets'))
+const publishTitle = computed(() =>
+  publishTarget.value
+    ? `Publish ${publishCount.value} ${publishNoun.value} to ${publishTarget.value}?`
+    : `Publish ${publishCount.value} ${publishNoun.value}?`,
+)
+const publishDescription = computed(() => {
+  const subj = publishCount.value === 1 ? 'This asset' : `These ${publishCount.value} assets`
+  return publishTarget.value
+    ? `${subj} will be filed into ${publishTarget.value} and shared with everyone in the project.`
+    : `${subj} will be shared with everyone in the project.`
+})
+function requestPublish(target?: string) {
+  publishTarget.value = target
+  if (publishCount.value > 0) confirmPublishOpen.value = true
+}
+function doPublish() {
+  const n = publishCount.value
+  const target = publishTarget.value
+  f.publishSelected(target)
+  confirmPublishOpen.value = false
+  toast.success(`${n} ${n === 1 ? 'asset' : 'assets'} published${target ? ` to ${target}` : ''}`)
 }
 
 // AssetGrid owns the marquee logic; the <section> forwards pointerdown to it so
@@ -89,20 +120,18 @@ const condenseImport = computed(() => galleryWidth.value > 0 && galleryWidth.val
            grid-rows on the base class → avoids a Tailwind utility-order conflict
            with the from/to classes.) The `pt-4` above the chips is in the animated
            region; the grid keeps a constant `pt-4`. -->
-      <Transition
-        enter-active-class="transition-[grid-template-rows,opacity] duration-200 ease-out"
-        enter-from-class="grid-rows-[0fr] opacity-0"
-        enter-to-class="grid-rows-[1fr] opacity-100"
-        leave-active-class="transition-[grid-template-rows,opacity] duration-200 ease-in"
-        leave-from-class="grid-rows-[1fr] opacity-100"
-        leave-to-class="grid-rows-[0fr] opacity-0"
+      <!-- Chip bar collapses via a grid-rows 0fr↔1fr height animation. It's ALWAYS
+           mounted and only toggles the grid-rows class — no v-if/Transition, whose
+           enter/leave could orphan a stuck, half-collapsed element. `overflow-hidden`
+           clips the (always-rendered) FilterChips to 0 height when there are no chips. -->
+      <div
+        class="grid transition-[grid-template-rows] duration-200 ease-out"
+        :class="f.appliedFilterChips.value.length ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'"
       >
-        <div v-if="f.appliedFilterChips.value.length" class="grid">
-          <div class="overflow-hidden">
-            <FilterChips :filters="f" class="px-2 pt-4" />
-          </div>
+        <div class="overflow-hidden">
+          <FilterChips :filters="f" class="px-2 pt-4" />
         </div>
-      </Transition>
+      </div>
       <div class="min-h-0 flex-1 overflow-hidden pt-4">
         <AssetGrid
           v-if="f.displayAssets.value.length"
@@ -118,6 +147,7 @@ const condenseImport = computed(() => galleryWidth.value > 0 && galleryWidth.val
           :details-open="f.detailsOpen.value"
           @toggle-favorite="f.favoriteFromCard"
           @favorite-selected="f.toggleFavoriteSelected"
+          @publish-selected="requestPublish"
           @delete-selected="requestDelete"
           @show-details="f.toggleDetails"
           @show-tag-popover="tagOpen = true"
@@ -152,6 +182,15 @@ const condenseImport = computed(() => galleryWidth.value > 0 && galleryWidth.val
       destructive
       confirm-label="Delete"
       @confirm="doDelete"
+    />
+
+    <ConfirmDialog
+      v-model:open="confirmPublishOpen"
+      :title="publishTitle"
+      :description="publishDescription"
+      inverted
+      confirm-label="Publish"
+      @confirm="doPublish"
     />
   </div>
 </template>

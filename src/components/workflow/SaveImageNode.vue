@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  Check,
   ChevronDown,
   EllipsisVertical,
   Info,
@@ -43,8 +44,21 @@ const popupStyle = computed(() => {
 const filenamePrefix = ref('')
 const tagQuery = ref('')
 const appliedTags = ref<Set<string>>(new Set())
-// Which field's dropdown is open (only one at a time).
-const open = ref<null | 'variable' | 'tags'>(null)
+// Which field's dropdown is open (only one at a time). Keyed by widget id.
+const open = ref<string | null>(null)
+
+// Auto-publish (mock feature) — a toggle to auto-publish this node's generated
+// outputs. NOTE: in real Comfy this'd need to live on EVERY output node, not just
+// Save Image — prototyped here on Save Image just for testing the publish flow.
+const autoPublish = ref(false)
+
+// Standard "Save Image (Advanced)" combo widgets (mock — presentational selects).
+const COMBOS = [
+  { key: 'format', label: 'format', options: ['png', 'jpeg', 'webp'] },
+  { key: 'bit_depth', label: 'bit_depth', options: ['8-bit', '16-bit', '32-bit'] },
+  { key: 'color_space', label: 'input_color_space', options: ['sRGB', 'Linear'] },
+] as const
+const comboValues = ref<Record<string, string>>({ format: 'png', bit_depth: '8-bit', color_space: 'sRGB' })
 
 // SPECIAL WIDGET 1 — filename_prefix variable insertion (ComfyUI `%var%` tokens).
 const VARIABLE_GROUPS: VariableGroup[] = [
@@ -274,6 +288,42 @@ onBeforeUnmount(() => window.removeEventListener('pointerdown', onOutside, true)
           </div>
         </div>
 
+        <!-- Standard "Save Image (Advanced)" combo widgets: format / bit_depth /
+             input_color_space. Mock selects — value + chevron, click to pick. The
+             dropdown matches the field width (no counter-scale; it tracks the field
+             at any zoom, unlike the fixed-width variable/tag pickers above). -->
+        <div v-for="combo in COMBOS" :key="combo.key" class="flex items-center gap-3">
+          <span class="w-32 shrink-0 truncate text-sm text-node-foreground-secondary">{{ combo.label }}</span>
+          <div class="relative min-w-0 flex-1">
+            <button
+              type="button"
+              class="flex h-8 w-full items-center justify-between gap-2 rounded-md bg-tertiary-background px-2.5 text-sm text-base-foreground focus:outline-none"
+              @pointerdown.stop
+              @click="open = open === combo.key ? null : combo.key"
+            >
+              <span class="truncate">{{ comboValues[combo.key] }}</span>
+              <ChevronDown class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
+            </button>
+            <div
+              v-if="open === combo.key"
+              class="absolute left-0 right-0 top-full z-20 mt-1 overflow-hidden rounded-md border border-border-default bg-base-background py-1 shadow-[0px_2px_12px_0px_rgba(0,0,0,0.6)]"
+              @pointerdown.stop
+            >
+              <button
+                v-for="opt in combo.options"
+                :key="opt"
+                type="button"
+                class="flex h-8 w-full items-center gap-2 px-2.5 text-left text-sm text-base-foreground transition-colors hover:bg-secondary-background"
+                @click="comboValues[combo.key] = opt; open = null"
+              >
+                <Check v-if="opt === comboValues[combo.key]" class="size-4 shrink-0 text-base-foreground" :stroke-width="1.5" />
+                <span v-else class="size-4 shrink-0" />
+                {{ opt }}
+              </button>
+            </div>
+          </div>
+        </div>
+
         <!-- tags picker — chips live INSIDE the field, reusing AssetDetailsPanel's
              layout (filled box: wrapped chips above the input) + its <TagSelector>
              dropdown. The chips-BENEATH-the-field alternative is commented below to
@@ -329,6 +379,28 @@ onBeforeUnmount(() => window.removeEventListener('pointerdown', onOutside, true)
               @toggle="toggleTag"
               @create="createTagLocal"
             />
+          </div>
+        </div>
+
+        <!-- Auto-publish (mock) — toggle to auto-publish this node's generated
+             outputs. Prototyped on Save Image only; see the note in <script>. -->
+        <div class="flex items-center gap-3">
+          <span class="w-32 shrink-0 truncate text-sm text-node-foreground-secondary">auto-publish</span>
+          <div class="flex min-w-0 flex-1 items-center justify-end">
+            <button
+              type="button"
+              role="switch"
+              :aria-checked="autoPublish"
+              class="relative h-5 w-9 shrink-0 rounded-full transition-colors focus:outline-none"
+              :class="autoPublish ? 'bg-[#0b8ce9]' : 'bg-tertiary-background'"
+              @pointerdown.stop
+              @click="autoPublish = !autoPublish"
+            >
+              <span
+                class="absolute left-0.5 top-0.5 size-4 rounded-full bg-white shadow transition-transform"
+                :class="autoPublish ? 'translate-x-4' : ''"
+              />
+            </button>
           </div>
         </div>
 

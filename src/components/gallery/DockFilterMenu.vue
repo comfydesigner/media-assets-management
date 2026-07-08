@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Check, ChevronRight, ListFilter, Search } from 'lucide-vue-next'
+import { type DateRange } from 'reka-ui'
 import Tooltip from '@/components/ui/Tooltip.vue'
 import TooltipTrigger from '@/components/ui/TooltipTrigger.vue'
 import TooltipContent from '@/components/ui/TooltipContent.vue'
+import RangeCalendar from '@/components/ui/RangeCalendar.vue'
 import KeybindBadge from './KeybindBadge.vue'
 import { colorLabelByName } from './labels'
 import { DATE_PRESETS, FILTERS, filterByKey, type FilterDef } from './filters'
@@ -59,13 +61,19 @@ function optionsFor(key: string): string[] {
   if (key === 'date') return DATE_PRESETS
   // Labels are renameable → read the live names, not the static def options.
   if (key === 'label') return f.labelFilterOptions.value
-  return filterByKey(key).options ?? []
+  const def = filterByKey(key)
+  const base = def.options ?? []
+  // Single-select facets lead with the "all"/"everyone" (clear) option.
+  return def.single && def.allLabel ? [def.allLabel, ...base] : base
 }
 function isApplied(key: string, value: string): boolean {
   if (key === 'tag') return f.selectedTags.has(value)
+  const def = filterByKey(key)
+  // Single facets: the "all" option is active when nothing is selected.
+  if (def.single && value === def.allLabel) return (f.appliedFilters[key]?.size ?? 0) === 0
   return f.appliedFilters[key]?.has(value) ?? false
 }
-// Both toggle filters (Favorited, Previews) read/write a single bool ref.
+// Toggle filters (Favorited, Previews) each read/write a single bool ref.
 function toggleApplied(def: FilterDef): boolean {
   return def.key === 'previews' ? f.previews.value : f.favorited.value
 }
@@ -78,7 +86,14 @@ function appliedCount(def: FilterDef): number {
   return def.key === 'tag' ? f.selectedTags.size : f.filterTypeCount(def.key)
 }
 function toggleOption(key: string, value: string) {
-  if (key === 'tag') f.toggleTag(value)
+  if (f.filterValueConflict(key, value)) return // contradicts the other facet — ignore
+  if (key === 'tag') {
+    f.toggleTag(value)
+    return
+  }
+  const def = filterByKey(key)
+  // Single-select: replace with this value (or clear via the "all" option).
+  if (def.single) f.setSingleFilter(key, value === def.allLabel ? '' : value)
   else f.toggleFilter(key, value)
 }
 const hasSub = (def: FilterDef) => def.kind !== 'toggle'
@@ -92,17 +107,24 @@ const rootCats = computed(() => {
       (!q || d.label.toLowerCase().includes(q)),
   )
 })
+const projectCats = computed(() => rootCats.value.filter((d) => d.group === 'project'))
 const attrCats = computed(() => rootCats.value.filter((d) => d.group === 'attribute'))
 const metaCats = computed(() => rootCats.value.filter((d) => d.group === 'metadata'))
-const rootNav = computed(() => [...attrCats.value, ...metaCats.value]) // flat keyboard order
+const rootNav = computed(() => [...projectCats.value, ...attrCats.value, ...metaCats.value]) // flat keyboard order
+// Section order + labels, shared by the idle grouped view AND the search view.
+const GROUP_LABELS: { key: FilterDef['group']; label: string }[] = [
+  { key: 'project', label: 'Filter by project info' },
+  { key: 'attribute', label: 'Filter by attribute' },
+  { key: 'metadata', label: 'Filter by metadata' },
+]
+const catsFor = (k: FilterDef['group']) =>
+  k === 'project' ? projectCats.value : k === 'attribute' ? attrCats.value : metaCats.value
 const groups = computed(() =>
-  [
-    { label: 'Filter by attribute', cats: attrCats.value },
-    { label: 'Filter by metadata', cats: metaCats.value },
-  ].filter((g) => g.cats.length),
+  GROUP_LABELS.map((g) => ({ label: g.label, cats: catsFor(g.key) })).filter((g) => g.cats.length),
 )
 const subValues = computed(() => {
   if (!openSub.value) return []
+  if (openSub.value === 'date') return [] // Date drills into the range calendar, not a value list.
   const q = subQuery.value.trim().toLowerCase()
   return optionsFor(openSub.value).filter((v) => !q || v.toLowerCase().includes(q))
 })
@@ -123,22 +145,36 @@ const valueMatches = computed(() => {
   if (!q) return [] as { key: string; value: string }[]
   const out: { key: string; value: string }[] = []
   for (const def of FILTERS) {
-    if (def.kind !== 'multi') continue // values only exist for multi-select filters
+    if (def.kind !== 'multi') continue // values only exist for value-list filters (incl. single-select)
     for (const value of optionsFor(def.key)) {
       if (value.toLowerCase().includes(q)) out.push({ key: def.key, value })
     }
   }
   return out
 })
-// Unified navigable root list: searching → matching categories THEN matching
-// values; idle → the grouped categories. `active` indexes into this.
+// Unified navigable root list. `active` indexes into this (keyboard order =
+// visual order). Idle → grouped categories. Searching → STILL grouped under the
+// section headers (so the project/attribute/metadata context is preserved), each
+// section listing its matching category drill-rows THEN its matching values.
 type RootRow = { t: 'cat'; def: FilterDef } | { t: 'value'; key: string; value: string }
+type SearchRow = RootRow & { navIndex: number }
+const searchSections = computed(() => {
+  if (!searching.value) return [] as { label: string; rows: SearchRow[] }[]
+  let idx = 0
+  const out: { label: string; rows: SearchRow[] }[] = []
+  for (const g of GROUP_LABELS) {
+    const rows: SearchRow[] = []
+    for (const def of catsFor(g.key)) rows.push({ t: 'cat', def, navIndex: idx++ })
+    for (const v of valueMatches.value)
+      if (filterByKey(v.key).group === g.key)
+        rows.push({ t: 'value', key: v.key, value: v.value, navIndex: idx++ })
+    if (rows.length) out.push({ label: g.label, rows })
+  }
+  return out
+})
 const navItems = computed<RootRow[]>(() =>
   searching.value
-    ? [
-        ...rootCats.value.map((def) => ({ t: 'cat' as const, def })),
-        ...valueMatches.value.map((v) => ({ t: 'value' as const, key: v.key, value: v.value })),
-      ]
+    ? searchSections.value.flatMap((s) => s.rows)
     : rootNav.value.map((def) => ({ t: 'cat' as const, def })),
 )
 function navIndexOfCat(def: FilterDef) {
@@ -204,6 +240,21 @@ function closeSub() {
   openSub.value = null
   subQuery.value = ''
   nextTick(() => rootSearchRef.value?.focus())
+}
+// Date drill commits a single "Date" chip (range calendar — mirrors the tab). Once
+// both ends are picked, replace the date value and return to the root menu.
+const fmtDay = (d: NonNullable<DateRange['start']>) =>
+  new Date(d.year, d.month - 1, d.day).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  })
+function onDatePicked(range: DateRange) {
+  if (!range.start || !range.end) return
+  const set = f.appliedFilters['date']
+  set?.clear()
+  set?.add(`${fmtDay(range.start)} – ${fmtDay(range.end)}`)
+  closeSub()
 }
 function activateCat(def: FilterDef) {
   if (def.kind === 'toggle') activateToggle(def) // Favorited / Previews — toggle, no submenu
@@ -387,7 +438,7 @@ const triggerClass =
         class="fixed z-50 flex w-64 flex-col overflow-hidden rounded-lg border border-border-default bg-base-background shadow-[var(--shadow-floating-dark)]"
         :style="{ left: `${pos.left}px`, top: `${pos.top}px` }"
       >
-        <div class="flex h-10 items-center gap-2 px-4">
+        <div class="flex h-10 items-center gap-2 px-3">
           <Search class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
           <input
             ref="rootSearchRef"
@@ -399,7 +450,7 @@ const triggerClass =
         </div>
         <div class="h-px w-full bg-border-subtle" />
 
-        <div class="max-h-[60vh] overflow-y-auto px-2 py-2">
+        <div class="max-h-[60vh] overflow-y-auto p-1">
           <!-- IDLE: grouped categories with drill-in submenus. -->
           <template v-if="!searching">
             <template v-for="(group, gi) in groups" :key="group.label">
@@ -444,76 +495,84 @@ const triggerClass =
             </template>
           </template>
 
-          <!-- SEARCHING: flat results — matching categories (still drill) PLUS
-               matching values as "Type: value" rows that toggle in place. -->
+          <!-- SEARCHING: same section headers as idle, each listing its matching
+               categories (still drillable) THEN matching values (toggle in place),
+               so the project/attribute/metadata context isn't lost. -->
           <template v-else>
-            <template v-for="(it, idx) in navItems" :key="it.t === 'cat' ? `c:${it.def.key}` : `v:${it.key}:${it.value}`">
-              <!-- category label match → opens its submenu -->
-              <button
-                v-if="it.t === 'cat'"
-                type="button"
-                :data-cat="it.def.key"
-                class="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left transition-colors"
-                :class="idx === active ? 'bg-secondary-background' : ''"
-                @mouseenter="onCatEnter(it.def)"
-                @mousemove="hoverReady && (active = idx)"
-                @click="activateCat(it.def)"
+            <template v-for="(section, si) in searchSections" :key="section.label">
+              <div
+                class="px-2 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+                :class="si !== 0 ? 'mt-3' : ''"
               >
-                <component :is="it.def.icon" class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
-                <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">
-                  {{ it.def.label }}
-                </span>
-                <span
-                  v-if="it.def.kind !== 'toggle' && appliedCount(it.def) > 0"
-                  class="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-tertiary-background px-1 text-xs tabular-nums text-muted-foreground"
+                {{ section.label }}
+              </div>
+              <template
+                v-for="row in section.rows"
+                :key="row.t === 'cat' ? `c:${row.def.key}` : `v:${row.key}:${row.value}`"
+              >
+                <!-- category label match → opens its submenu -->
+                <button
+                  v-if="row.t === 'cat'"
+                  type="button"
+                  :data-cat="row.def.key"
+                  class="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left transition-colors"
+                  :class="row.navIndex === active ? 'bg-secondary-background' : ''"
+                  @mouseenter="onCatEnter(row.def)"
+                  @mousemove="hoverReady && (active = row.navIndex)"
+                  @click="activateCat(row.def)"
                 >
-                  {{ appliedCount(it.def) }}
-                </span>
-                <ChevronRight
-                  v-else-if="it.def.kind !== 'toggle'"
-                  class="size-4 shrink-0 text-muted-foreground"
-                  :stroke-width="1.5"
-                />
-              </button>
-              <!-- value match → toggle directly, no drill needed. Single truncating
-                   line (no pill): the dock menu is narrow, so a wrapping "Type: value"
-                   pill would break onto two lines — muted category prefix + emphasized
-                   value, ellipsized if long (full text in the row title). -->
-              <button
-                v-else
-                type="button"
-                :title="`${filterByKey(it.key).label}: ${it.value}`"
-                class="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left transition-colors"
-                :class="idx === active ? 'bg-secondary-background' : ''"
-                @mouseenter="onValueEnter"
-                @mousemove="hoverReady && (active = idx)"
-                @click="toggleOption(it.key, it.value)"
-              >
-                <!-- Icon-only: the per-category icon stands in for the category, so
-                     the value list doesn't read as a repetitive wall of "Category:".
-                     (The category drill-rows above act as the icon legend.) Label
-                     values show their color swatch instead of the palette icon. -->
-                <span
-                  v-if="labelDot(it.key, it.value) !== null"
-                  class="size-3.5 shrink-0 rounded-full"
-                  :class="labelDot(it.key, it.value) ? '' : 'border border-border-default'"
-                  :style="labelDot(it.key, it.value) ? { backgroundColor: labelDot(it.key, it.value)! } : {}"
-                />
-                <component
+                  <component :is="row.def.icon" class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
+                  <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">
+                    {{ row.def.label }}
+                  </span>
+                  <span
+                    v-if="row.def.kind !== 'toggle' && appliedCount(row.def) > 0"
+                    class="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-tertiary-background px-1 text-xs tabular-nums text-muted-foreground"
+                  >
+                    {{ appliedCount(row.def) }}
+                  </span>
+                  <ChevronRight
+                    v-else-if="row.def.kind !== 'toggle'"
+                    class="size-4 shrink-0 text-muted-foreground"
+                    :stroke-width="1.5"
+                  />
+                </button>
+                <!-- value match → toggle directly, no drill needed. Icon-only (the
+                     per-category icon stands in for the category, since the section
+                     header + drill row already name it). Label values show their
+                     color swatch instead of the palette icon. -->
+                <button
                   v-else
-                  :is="filterByKey(it.key).icon"
-                  class="size-4 shrink-0 text-muted-foreground"
-                  :stroke-width="1.5"
-                />
-                <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">
-                  {{ it.value }}
-                </span>
-                <Check
-                  v-if="isApplied(it.key, it.value)"
-                  class="size-4 shrink-0 text-base-foreground"
-                  :stroke-width="1.5"
-                />
-              </button>
+                  type="button"
+                  :title="`${filterByKey(row.key).label}: ${row.value}`"
+                  class="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left transition-colors"
+                  :class="row.navIndex === active ? 'bg-secondary-background' : ''"
+                  @mouseenter="onValueEnter"
+                  @mousemove="hoverReady && (active = row.navIndex)"
+                  @click="toggleOption(row.key, row.value)"
+                >
+                  <span
+                    v-if="labelDot(row.key, row.value) !== null"
+                    class="size-3.5 shrink-0 rounded-full"
+                    :class="labelDot(row.key, row.value) ? '' : 'border border-border-default'"
+                    :style="labelDot(row.key, row.value) ? { backgroundColor: labelDot(row.key, row.value)! } : {}"
+                  />
+                  <component
+                    v-else
+                    :is="filterByKey(row.key).icon"
+                    class="size-4 shrink-0 text-muted-foreground"
+                    :stroke-width="1.5"
+                  />
+                  <span class="min-w-0 flex-1 truncate text-sm leading-normal text-base-foreground">
+                    {{ row.value }}
+                  </span>
+                  <Check
+                    v-if="isApplied(row.key, row.value)"
+                    class="size-4 shrink-0 text-base-foreground"
+                    :stroke-width="1.5"
+                  />
+                </button>
+              </template>
             </template>
             <div v-if="navItems.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">
               No matches
@@ -540,28 +599,39 @@ const triggerClass =
       <div
         v-if="openSub"
         ref="subRef"
-        class="fixed z-50 flex w-64 flex-col overflow-hidden rounded-lg border border-border-default bg-base-background shadow-[var(--shadow-floating-dark)]"
+        class="fixed z-50 flex flex-col overflow-hidden rounded-lg border border-border-default bg-base-background shadow-[var(--shadow-floating-dark)]"
+        :class="openSub === 'date' ? 'w-auto' : 'w-64'"
         :style="{ left: `${subPos.left}px`, top: `${subPos.top}px` }"
         @mouseenter="clearSubTimer()"
       >
-        <div class="flex h-10 items-center gap-2 px-4">
-          <component :is="subDef?.icon" class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
-          <input
-            ref="subSearchRef"
-            v-model="subQuery"
-            type="text"
-            :placeholder="`Select ${subDef?.label.toLowerCase()}..`"
-            class="min-w-0 flex-1 bg-transparent text-sm leading-normal text-base-foreground placeholder:text-muted-foreground focus:outline-none"
-          />
-        </div>
-        <div class="h-px w-full bg-border-subtle" />
+        <!-- Single-select facets (Created by, Visibility) are a short radio list,
+             and Date drills straight into the calendar — neither needs a search
+             header (the category row already names it). -->
+        <template v-if="!subDef?.single && openSub !== 'date'">
+          <div class="flex h-10 items-center gap-2 px-3">
+            <component :is="subDef?.icon" class="size-4 shrink-0 text-muted-foreground" :stroke-width="1.5" />
+            <input
+              ref="subSearchRef"
+              v-model="subQuery"
+              type="text"
+              :placeholder="`Select ${subDef?.label.toLowerCase()}..`"
+              class="min-w-0 flex-1 bg-transparent text-sm leading-normal text-base-foreground placeholder:text-muted-foreground focus:outline-none"
+            />
+          </div>
+          <div class="h-px w-full bg-border-subtle" />
+        </template>
 
-        <div class="max-h-[60vh] overflow-y-auto px-2 py-2">
+        <!-- Date → the same range calendar as the tab (commits one "Date" chip). -->
+        <RangeCalendar v-if="openSub === 'date'" @complete="onDatePicked" />
+
+        <div v-else class="max-h-[60vh] overflow-y-auto p-1">
           <button
             v-for="(value, i) in subValues"
             :key="value"
             type="button"
-            class="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left transition-colors"
+            :disabled="!!f.filterValueConflict(openSub!, value)"
+            :title="f.filterValueConflict(openSub!, value) || undefined"
+            class="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-40"
             :class="i === subActive ? 'bg-secondary-background' : ''"
             @mousemove="subActive = i"
             @click="toggleOption(openSub!, value)"

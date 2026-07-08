@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FlaskConical, Plus, User } from 'lucide-vue-next'
+import { FlaskConical, Folders, Plus, User } from 'lucide-vue-next'
 import { PopoverRoot, PopoverAnchor, PopoverPortal, PopoverContent } from 'reka-ui'
 import { computed, ref } from 'vue'
 import WorkflowTab from './WorkflowTab.vue'
@@ -14,10 +14,19 @@ import type { TabDef } from '@/composables/useTabs'
 const experiments = useExperiments()
 // Flask lights up when ANY experiment is on.
 const anyExperimentOn = computed(
-  () => experiments.headerLayoutSwitcher || experiments.tagMatchAny || experiments.favorites,
+  () =>
+    experiments.headerLayoutSwitcher ||
+    experiments.tagMatchAny ||
+    experiments.favorites ||
+    experiments.coloredCreatorBadges,
 )
 const expOpen = ref(false)
 const expTrigger = ref<HTMLElement | null>(null)
+
+// Demo switcher: flip the dock's project navigation between the two designs
+// (breadcrumb vs. Google Drive folders) so both can be shown to the team.
+const styleOpen = ref(false)
+const styleTrigger = ref<HTMLElement | null>(null)
 
 defineProps<{
   tabs: TabDef[]
@@ -67,6 +76,47 @@ defineEmits<{
     <!-- Right -->
     <div class="flex h-full items-center gap-1 pr-2">
       <RandomizeButton v-if="showShuffle" @randomize="$emit('shuffle')" />
+
+      <!-- Demo switcher: dock project navigation style (breadcrumb vs. Drive
+           folders). Lives in the dev-icon cluster so both can be shown live. -->
+      <PopoverRoot v-model:open="styleOpen">
+        <IconTooltip label="Dock project UI (demo)" side="bottom">
+          <button
+            ref="styleTrigger"
+            type="button"
+            class="flex size-7 items-center justify-center rounded-md text-base-foreground transition-colors hover:bg-button-hovered focus:outline-none"
+            aria-label="Dock project UI (demo)"
+            @click="styleOpen = !styleOpen"
+          >
+            <Folders class="size-4" :stroke-width="1.5" />
+          </button>
+        </IconTooltip>
+        <PopoverAnchor :reference="styleTrigger || undefined" class="hidden" />
+        <PopoverPortal>
+          <PopoverContent align="end" :side-offset="6" class="z-50 w-72 outline-none">
+            <Menu>
+              <div class="px-2 pb-1 pt-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                Dock project UI
+              </div>
+              <MenuItem
+                :checked="experiments.dockProjectStyle === 'breadcrumb'"
+                :reserve-trailing="true"
+                @select="experiments.dockProjectStyle = 'breadcrumb'"
+              >
+                Breadcrumb (Media Assets › Project)
+              </MenuItem>
+              <MenuItem
+                :checked="experiments.dockProjectStyle === 'folders'"
+                :reserve-trailing="true"
+                @select="experiments.dockProjectStyle = 'folders'"
+              >
+                Google Drive folders
+              </MenuItem>
+            </Menu>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
+
       <!-- "Future options" — prototype feature flags in a small menu. Lit when any
            experiment is on. -->
       <PopoverRoot v-model:open="expOpen">
@@ -110,6 +160,13 @@ defineEmits<{
                 @select="experiments.favorites = !experiments.favorites"
               >
                 Favorites (star)
+              </MenuItem>
+              <MenuItem
+                :checked="experiments.coloredCreatorBadges"
+                :reserve-trailing="true"
+                @select="experiments.coloredCreatorBadges = !experiments.coloredCreatorBadges"
+              >
+                Colored creator badges
               </MenuItem>
             </Menu>
           </PopoverContent>
